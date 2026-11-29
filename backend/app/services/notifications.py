@@ -45,6 +45,7 @@ MixEvent = Literal[
     "mix_closed",
     "club_complete",
     "voting_extended",
+    "submission_extended",
     # The mix that would auto-open next (on a close) has no theme (MYS-211) —
     # organizer-only, never sent to the whole club. See organizer_recipient().
     "needs_theme",
@@ -175,6 +176,16 @@ def _subject_and_body(event: MixEvent, club: Club, mix_: Mix, club_url: str) -> 
             f"<p>Voting for <strong>{label}</strong> in <strong>{club.name}</strong> has "
             f"been extended, there's a bit more time. New deadline: {by}.</p>"
             f"<p>{link}</p>",
+        )
+    if event == "submission_extended":
+        # MysteryMixClub-ef7m: only sent from an open_submission mix, which
+        # always has a deadline once extended.
+        by = _format_deadline(mix_.submission_deadline) if mix_.submission_deadline else ""
+        return (
+            f"{club.name}: submissions extended for {label}",
+            f"<p>Submissions for <strong>{label}</strong> in <strong>{club.name}</strong> "
+            f"have been extended, there's a bit more time to pick your songs. "
+            f"New deadline: {by}.</p><p>{link}</p>",
         )
     if event == "needs_theme":
         return (

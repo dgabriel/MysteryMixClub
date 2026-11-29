@@ -370,6 +370,7 @@ def _mix(**overrides) -> Mix:
         "voting_open",
         "mix_closed",
         "voting_extended",
+        "submission_extended",
         "needs_theme",
         "club_complete",
     ],

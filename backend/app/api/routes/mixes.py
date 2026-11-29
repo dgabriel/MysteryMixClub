@@ -963,6 +963,96 @@ async def extend_voting_deadline(
     )
 
 
+# One extension may add up to a week, the longest submission window a club can
+# set (MysteryMixClub-ef7m). Repeatable, like extend-voting.
+_MAX_SUBMISSION_EXTENSION_HOURS = 168
+
+
+class ExtendSubmissionRequest(WireModel):
+    # Relative, not an absolute deadline: the organizer picks "X hours/days",
+    # and adding it server-side avoids any client timezone conversion.
+    hours: int = Field(ge=1, le=_MAX_SUBMISSION_EXTENSION_HOURS)
+
+
+@router.post("/mixes/{round_id}/extend-submission", response_model=MixResponse)
+async def extend_submission_deadline(
+    round_id: uuid.UUID,
+    payload: ExtendSubmissionRequest,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    sender: EmailSender = Depends(get_email_sender),
+    settings: Settings = Depends(get_settings),
+    push_token_service: ApplePushTokenService = Depends(get_apple_push_token_service),
+) -> MixResponse:
+    """Push a mix's submission deadline out by ``hours`` (MysteryMixClub-ef7m).
+
+    The submission twin of extend-voting (MYS-180): organizer or co-organizer
+    only, valid only while the mix is ``open_submission``, row locked FOR
+    UPDATE and re-verified because this races the deadline job's advance to
+    voting. The extension is added to the later of the current deadline and
+    now: a mix whose deadline passed with nothing submitted stays open
+    indefinitely (the deadline job never advances an empty mix), and adding
+    hours to that stale deadline could land in the past."""
+    mix_ = await _load_mix(round_id, db)
+    club = await _load_club_as_organizer(
+        mix_.club_id, current_user, db, "only an organizer or co-organizer can extend submissions"
+    )
+
+    locked = await db.scalar(
+        select(Mix)
+        .where(Mix.id == mix_.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None or locked.state != "open_submission":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="mystery mix is not open for submissions",
+        )
+
+    now = datetime.now(timezone.utc)
+    base = max(locked.submission_deadline or now, now)
+    locked.submission_deadline = base + timedelta(hours=payload.hours)
+    # Re-arm the deadline notices for the new deadline, as extend-voting does:
+    # the 12h warning, the ~24h push and the due-morning nudge all referred to
+    # the old one. Halfway and last-few are left alone (half the time really
+    # has passed; last-few is about who is missing, not when).
+    locked.submission_warning_sent_at = None
+    locked.push_submission_reminder_sent_at = None
+    locked.push_submission_due_morning_sent_at = None
+    # An empty mix past its deadline got a one-time "nobody submitted" notice;
+    # with a fresh deadline it may legitimately need another.
+    locked.empty_round_notice_sent_at = None
+
+    recipients = await gather_recipients(db, club.id)
+    queue_mix_event(
+        background_tasks, sender, settings, recipients, club, locked, "submission_extended"
+    )
+    push_recipients = await gather_push_recipients(db, club.id)
+    queue_push_event(
+        background_tasks,
+        push_token_service,
+        settings,
+        push_recipients,
+        club,
+        locked,
+        "submission_extended",
+    )
+
+    await db.commit()
+    await db.refresh(locked)
+    return _to_response(
+        locked,
+        await _submission_count(locked.id, db),
+        await _member_count(locked.club_id, db),
+        await _voted_count(locked.id, db),
+        await _voting_eligible_count(locked.id, db),
+        viewer_submitted=await _viewer_submitted(locked.id, current_user.id, db),
+        viewer_voted=await _viewer_voted(locked.id, current_user.id, db),
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Playlist (MYS-18 slice B)
 # --------------------------------------------------------------------------- #

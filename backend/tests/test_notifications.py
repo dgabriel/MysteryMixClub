@@ -139,6 +139,25 @@ async def test_extend_voting_emails_new_deadline(client, db_session, email_spy):
     assert all("New deadline:" in html for (_to, _subj, html) in email_spy.sends)
 
 
+async def test_extend_submission_emails_new_deadline(client, db_session, email_spy):
+    organizer, club_id, _members = await _club_with_members(client, db_session)
+    rid = await _mix_id(client, club_id, organizer.id, 1)
+    await _advance(client, rid, organizer.id, "open_submission")
+
+    email_spy.sends.clear()
+    resp = await client.post(
+        f"/api/v1/mixes/{rid}/extend-submission",
+        json={"hours": 24},
+        headers=_auth(organizer.id),
+    )
+    assert resp.status_code == 200, resp.text
+
+    recipients = {to for (to, _subj, _html) in email_spy.sends}
+    assert recipients == {"org@example.com", "m0@example.com", "m1@example.com"}
+    assert all("submissions extended" in subj for (_to, subj, _html) in email_spy.sends)
+    assert all("New deadline:" in html for (_to, _subj, html) in email_spy.sends)
+
+
 async def test_closing_mix_emails_and_notifies_auto_opened_next(client, db_session, email_spy):
     organizer, club_id, _members = await _club_with_members(client, db_session, total_mixes=2)
     rid = await _mix_id(client, club_id, organizer.id, 1)

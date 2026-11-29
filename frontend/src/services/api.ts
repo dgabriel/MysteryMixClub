@@ -1291,6 +1291,21 @@ export async function extendVotingDeadline(mixId: string, votingDeadline: string
   return (await res.json()) as Mix;
 }
 
+/** Push a mix's submission deadline out by `hours` (1..168), added to the later
+ *  of the current deadline and now (organizer only, MysteryMixClub-ef7m). Only
+ *  valid while the mix is open_submission. */
+export async function extendSubmissionDeadline(mixId: string, hours: number): Promise<Mix> {
+  const res = await authenticatedRequest(`/api/v1/mixes/${mixId}/extend-submission`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ hours }),
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await readErrorMessage(res));
+  }
+  return (await res.json()) as Mix;
+}
+
 /** The fields needed to add or replace a submitted song. Shared by submitSong
  *  (add) and editSubmission (replace one). `participation_mode` is a per-player
  *  mix stance the backend keeps uniform across all your songs (MYS-116). */

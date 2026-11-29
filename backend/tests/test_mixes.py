@@ -10,6 +10,7 @@ separate slice (depends on submissions, MYS-51) and is not exercised here.
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from sqlalchemy import select
 
 from app.auth.jwt import create_access_token
@@ -1236,3 +1237,163 @@ async def test_extend_voting_resets_warning_marker(client, db_session):
     # The ~24h push re-arms with the 12h warning, for the new deadline.
     assert refreshed.push_voting_reminder_sent_at is None
     assert refreshed.push_voting_halfway_sent_at == halfway_sent
+
+
+# --------------------------------------------------------------------------- #
+# Extend submission deadline (MysteryMixClub-ef7m)
+# --------------------------------------------------------------------------- #
+
+
+def _extend_sub_url(mix_id) -> str:
+    return f"/api/v1/mixes/{mix_id}/extend-submission"
+
+
+async def _submission_deadline(client, rid, user_id) -> datetime:
+    body = (await client.get(f"/api/v1/mixes/{rid}", headers=_auth(user_id))).json()
+    return datetime.fromisoformat(body["submission_deadline"])
+
+
+async def _open_mix_with_deadline(client, db_session, club, organizer, hours_left=24):
+    """An open_submission mix with a stamped deadline `hours_left` from now.
+    _create_mix opens a mix directly, which leaves the deadline unset."""
+    rid = (await _create_mix(client, club.id, organizer.id)).json()["id"]
+    mix_ = await db_session.get(Mix, uuid.UUID(rid))
+    mix_.submission_deadline = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(
+        hours=hours_left
+    )
+    await db_session.commit()
+    return rid
+
+
+async def test_extend_submission_requires_auth(client, db_session):
+    organizer = await _seed_user(db_session, "org@example.com")
+    club = await _seed_club(db_session, organizer)
+    rid = (await _create_mix(client, club.id, organizer.id)).json()["id"]
+    resp = await client.post(_extend_sub_url(rid), json={"hours": 4})
+    assert resp.status_code == 401
+
+
+async def test_extend_submission_non_organizer_forbidden(client, db_session):
+    organizer = await _seed_user(db_session, "org@example.com")
+    member = await _seed_user(db_session, "member@example.com")
+    club = await _seed_club(db_session, organizer)
+    await _add_member(db_session, club.id, member)
+    rid = (await _create_mix(client, club.id, organizer.id)).json()["id"]
+
+    resp = await client.post(_extend_sub_url(rid), json={"hours": 4}, headers=_auth(member.id))
+    assert resp.status_code == 403
+
+
+async def test_extend_submission_wrong_state_409(client, db_session):
+    organizer = await _seed_user(db_session, "org@example.com")
+    club = await _seed_club(db_session, organizer)
+    rid = (await _create_mix(client, club.id, organizer.id)).json()["id"]
+    await _advance(client, rid, organizer.id, "open_voting")
+
+    resp = await client.post(_extend_sub_url(rid), json={"hours": 4}, headers=_auth(organizer.id))
+    assert resp.status_code == 409
+
+
+async def test_extend_submission_adds_hours_to_current_deadline(client, db_session):
+    organizer = await _seed_user(db_session, "org@example.com")
+    club = await _seed_club(db_session, organizer)
+    rid = await _open_mix_with_deadline(client, db_session, club, organizer)
+    old_deadline = await _submission_deadline(client, rid, organizer.id)
+    assert old_deadline > datetime.now(timezone.utc)
+
+    resp = await client.post(_extend_sub_url(rid), json={"hours": 48}, headers=_auth(organizer.id))
+    assert resp.status_code == 200, resp.text
+    assert datetime.fromisoformat(resp.json()["submission_deadline"]) == old_deadline + timedelta(
+        hours=48
+    )
+    assert resp.json()["state"] == "open_submission"
+
+
+async def test_extend_submission_is_repeatable(client, db_session):
+    organizer = await _seed_user(db_session, "org@example.com")
+    club = await _seed_club(db_session, organizer)
+    rid = await _open_mix_with_deadline(client, db_session, club, organizer)
+    old_deadline = await _submission_deadline(client, rid, organizer.id)
+
+    for _ in range(2):
+        resp = await client.post(
+            _extend_sub_url(rid), json={"hours": 6}, headers=_auth(organizer.id)
+        )
+        assert resp.status_code == 200, resp.text
+    assert await _submission_deadline(client, rid, organizer.id) == old_deadline + timedelta(
+        hours=12
+    )
+
+
+async def test_extend_submission_past_deadline_extends_from_now(client, db_session):
+    # An empty mix whose deadline passed stays open forever (the deadline job
+    # never advances it). Extending must land in the future, not on the stale
+    # deadline plus a few hours.
+    organizer = await _seed_user(db_session, "org@example.com")
+    club = await _seed_club(db_session, organizer)
+    rid = (await _create_mix(client, club.id, organizer.id)).json()["id"]
+    mix_id = uuid.UUID(rid)
+    mix_ = await db_session.get(Mix, mix_id)
+    mix_.submission_deadline = datetime.now(timezone.utc) - timedelta(days=3)
+    mix_.empty_round_notice_sent_at = datetime.now(timezone.utc)
+    await db_session.commit()
+
+    before = datetime.now(timezone.utc)
+    resp = await client.post(_extend_sub_url(rid), json={"hours": 2}, headers=_auth(organizer.id))
+    after = datetime.now(timezone.utc)
+    assert resp.status_code == 200, resp.text
+    new_deadline = datetime.fromisoformat(resp.json()["submission_deadline"])
+    assert before + timedelta(hours=2) <= new_deadline <= after + timedelta(hours=2)
+
+    db_session.expire_all()
+    assert (await db_session.get(Mix, mix_id)).empty_round_notice_sent_at is None
+
+
+@pytest.mark.parametrize("hours", [0, -1, 169, None])
+async def test_extend_submission_rejects_bad_hours(client, db_session, hours):
+    organizer = await _seed_user(db_session, "org@example.com")
+    club = await _seed_club(db_session, organizer)
+    rid = await _open_mix_with_deadline(client, db_session, club, organizer)
+    old_deadline = await _submission_deadline(client, rid, organizer.id)
+
+    resp = await client.post(
+        _extend_sub_url(rid), json={"hours": hours}, headers=_auth(organizer.id)
+    )
+    assert resp.status_code == 422, resp.text
+    assert await _submission_deadline(client, rid, organizer.id) == old_deadline
+
+
+async def test_extend_submission_accepts_a_full_week(client, db_session):
+    organizer = await _seed_user(db_session, "org@example.com")
+    club = await _seed_club(db_session, organizer)
+    rid = (await _create_mix(client, club.id, organizer.id)).json()["id"]
+    resp = await client.post(_extend_sub_url(rid), json={"hours": 168}, headers=_auth(organizer.id))
+    assert resp.status_code == 200, resp.text
+
+
+async def test_extend_submission_resets_warning_markers(client, db_session):
+    organizer = await _seed_user(db_session, "org@example.com")
+    club = await _seed_club(db_session, organizer)
+    rid = (await _create_mix(client, club.id, organizer.id)).json()["id"]
+    mix_id = uuid.UUID(rid)
+
+    sent = datetime.now(timezone.utc)
+    mix_ = await db_session.get(Mix, mix_id)
+    mix_.submission_warning_sent_at = sent
+    mix_.push_submission_reminder_sent_at = sent
+    mix_.push_submission_due_morning_sent_at = sent
+    mix_.push_submission_halfway_sent_at = sent
+    mix_.push_submission_last_few_sent_at = sent
+    await db_session.commit()
+
+    resp = await client.post(_extend_sub_url(rid), json={"hours": 4}, headers=_auth(organizer.id))
+    assert resp.status_code == 200, resp.text
+
+    db_session.expire_all()
+    refreshed = await db_session.get(Mix, mix_id)
+    assert refreshed.submission_warning_sent_at is None
+    assert refreshed.push_submission_reminder_sent_at is None
+    assert refreshed.push_submission_due_morning_sent_at is None
+    # Halfway and last-few are not about the deadline moving; they stay sent.
+    assert refreshed.push_submission_halfway_sent_at == sent
+    assert refreshed.push_submission_last_few_sent_at == sent

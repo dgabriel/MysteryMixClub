@@ -27,7 +27,7 @@ different from email, not just renamed:
 Two recipient queries, not one, because unlike email's single
 `email_notifications` flag the PRD calls for lifecycle updates and deadline
 reminders to be independently toggleable: `gather_push_recipients` (this
-module) covers the six `MixEvent`s; the 24h/1-12h deadline-reminder path
+module) covers the seven `MixEvent`s; the 24h/1-12h deadline-reminder path
 (MysteryMixClub-4vii.26) filters on `push_deadline_reminders_enabled`
 instead, mirroring how `advance_mixes.py`'s own `_warning_recipients` already
 layers "who hasn't acted yet" on top of the base membership query.
@@ -184,6 +184,8 @@ def _title_and_body(event: MixEvent, club: Club, mix_: Mix) -> tuple[str, str]:
         return (club.name, f"{label} results are in.")
     if event == "voting_extended":
         return (club.name, f"Voting for {label} has been extended.")
+    if event == "submission_extended":
+        return (club.name, f"Submissions for {label} have been extended.")
     if event == "needs_theme":
         return (club.name, f"{label} needs a theme before it can open.")
     # club_complete
@@ -499,7 +501,7 @@ async def send_push_reminder(
     """Deadline-reminder push (MysteryMixClub-4vii.26) -- the push
     counterpart of `notifications.send_deadline_warning`, but keyed on
     `DeadlinePhase` rather than `MixEvent` since a reminder isn't one of the
-    six lifecycle events. `far` selects the ~24h-out copy vs. the 1-12h-out
+    seven lifecycle events. `far` selects the ~24h-out copy vs. the 1-12h-out
     one; the deadline job calls this twice, independently, for the two
     cadences (MysteryMixClub-4vii.26's own "both" cadence decision)."""
     title, body = _reminder_title_and_body(phase, club, mix_, far=far)

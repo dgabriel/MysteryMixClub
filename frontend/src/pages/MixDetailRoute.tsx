@@ -8,6 +8,7 @@ import {
   deleteSubmission,
   editNote,
   editSubmission,
+  extendSubmissionDeadline,
   extendVotingDeadline,
   getClub,
   getClubMembers,
@@ -132,6 +133,10 @@ const ROW_ACTION_CLASS =
 const ROW_ACTION_MUTED_CLASS =
   "font-mono uppercase tracking-mono text-label text-muted-foreground underline underline-offset-[3px] transition-colors duration-150 hover:text-foreground disabled:cursor-not-allowed disabled:text-muted-foreground disabled:no-underline";
 
+/** Most one submission extension may add, in hours; mirrors the API's bound
+ *  (MysteryMixClub-ef7m). */
+const MAX_SUBMISSION_EXTENSION_HOURS = 168;
+
 /** Partial-submission leave-warning copy (MYS-250) — the submitted/cap count
  *  alone didn't convey the deadline pressure, so a deadline nudge replaces
  *  the closing question when the mix has an active submission deadline;
@@ -187,6 +192,7 @@ export function MixDetailRoute() {
   const [advancing, setAdvancing] = useState(false);
   const [rollingBack, setRollingBack] = useState(false);
   const [extendingVoting, setExtendingVoting] = useState(false);
+  const [extendingSubmission, setExtendingSubmission] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [casting, setCasting] = useState(false);
@@ -595,6 +601,23 @@ export function MixDetailRoute() {
     }
   }
 
+  // Organizer: push the submission deadline out by a number of hours
+  // (MysteryMixClub-ef7m). The mix stays open_submission.
+  async function handleExtendSubmission(hours: number) {
+    if (!id) return false;
+    setExtendingSubmission(true);
+    setActionError(null);
+    try {
+      setMix(await extendSubmissionDeadline(id, hours));
+      return true;
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : "couldn't extend submissions.");
+      return false;
+    } finally {
+      setExtendingSubmission(false);
+    }
+  }
+
   if (loading) {
     return (
       <PaperSurface nested>
@@ -717,6 +740,8 @@ export function MixDetailRoute() {
                 votingDeadline={mix.voting_deadline}
                 onExtendVoting={handleExtendVoting}
                 extendingVoting={extendingVoting}
+                onExtendSubmission={handleExtendSubmission}
+                extendingSubmission={extendingSubmission}
                 totalVotes={voteCounts.reduce((sum, entry) => sum + entry.vote_count, 0)}
                 casualClub={!!club?.default_vibe_mode}
               />
@@ -834,6 +859,8 @@ function OrganizerControls({
   votingDeadline,
   onExtendVoting,
   extendingVoting,
+  onExtendSubmission,
+  extendingSubmission,
   totalVotes,
   casualClub,
 }: {
@@ -847,6 +874,8 @@ function OrganizerControls({
   votingDeadline: string | null;
   onExtendVoting: (localDatetime: string) => Promise<boolean | undefined>;
   extendingVoting: boolean;
+  onExtendSubmission: (hours: number) => Promise<boolean>;
+  extendingSubmission: boolean;
   totalVotes: number;
   /** Club-wide casual mode (MYS-256) — no real competitive voting happens for
    *  an all-vibing club, so the open_submission → open_voting transition
@@ -868,6 +897,12 @@ function OrganizerControls({
   // input.
   const [extendingOpen, setExtendingOpen] = useState(false);
   const [chosenDeadline, setChosenDeadline] = useState("");
+  // Extend submissions by X hours/days (MysteryMixClub-ef7m). Inline rather
+  // than a separate step: it is non-destructive and the inputs are the step.
+  const [extendAmount, setExtendAmount] = useState("1");
+  const [extendUnit, setExtendUnit] = useState<"hours" | "days">("days");
+  const [extendError, setExtendError] = useState<string | null>(null);
+  const [extendedNotice, setExtendedNotice] = useState(false);
   // Collapsed by default. These are the only controls on the screen a member
   // never sees, and on a mix the organizer is only reading, they were three
   // rectangles competing with the mix itself. Tidied away, not removed — one
@@ -895,7 +930,7 @@ function OrganizerControls({
       : casualClub && next === "open_voting"
         ? "revealing…"
         : "opening…";
-  const busy = advancing || rollingBack || extendingVoting;
+  const busy = advancing || rollingBack || extendingVoting || extendingSubmission;
 
   // Bounds for the extend picker: must be after the current deadline, and no
   // more than 48h past it (MYS-180) — mirrors the API's own validation so the
@@ -922,6 +957,25 @@ function OrganizerControls({
     if (ok) setExtendingOpen(false);
   }
 
+  async function handleExtendSubmission() {
+    const amount = Number(extendAmount);
+    if (!Number.isInteger(amount) || amount < 1) {
+      setExtendError("enter a whole number of hours or days.");
+      return;
+    }
+    const hours = extendUnit === "days" ? amount * 24 : amount;
+    if (hours > MAX_SUBMISSION_EXTENSION_HOURS) {
+      setExtendError("extend by up to 7 days at a time.");
+      return;
+    }
+    setExtendError(null);
+    setExtendedNotice(false);
+    if (await onExtendSubmission(hours)) {
+      setExtendAmount("1");
+      setExtendedNotice(true);
+    }
+  }
+
   function toggleTools() {
     const next = !toolsOpen;
     // Collapsing abandons any half-finished step. Leaving a confirm armed
@@ -931,6 +985,8 @@ function OrganizerControls({
       setConfirmingClose(false);
       setConfirmingRollback(false);
       setExtendingOpen(false);
+      setExtendError(null);
+      setExtendedNotice(false);
     }
     setToolsOpen(next);
   }
@@ -1090,6 +1146,66 @@ function OrganizerControls({
           <p className="mt-3 text-sm leading-[1.72] text-ink-muted">
             set a theme below before opening this mystery mix.
           </p>
+        ) : null}
+        {state === "open_submission" ? (
+          <div className="mt-6">
+            <span
+              id="extend-submissions-label"
+              className="block font-mono uppercase tracking-mono-caps text-mini text-ink-muted"
+            >
+              extend submissions
+            </span>
+            {/* Underline-only fields, matching TextField and the extend-voting
+                picker: the resting `ink-muted` underline is the affordance. */}
+            <div className="mt-2 flex items-end gap-4">
+              <input
+                type="number"
+                min={1}
+                inputMode="numeric"
+                aria-label="extend submissions by"
+                aria-describedby="extend-submissions-label"
+                value={extendAmount}
+                onChange={(e) => {
+                  setExtendAmount(e.target.value);
+                  setExtendError(null);
+                  setExtendedNotice(false);
+                }}
+                disabled={busy}
+                className="w-16 rounded-none border-0 border-b border-ink-muted bg-transparent px-0 py-1 font-mono text-sm text-ink focus:border-ink-accent focus:outline-none disabled:cursor-not-allowed disabled:text-ink-muted"
+              />
+              <select
+                aria-label="unit"
+                value={extendUnit}
+                onChange={(e) => {
+                  setExtendUnit(e.target.value as "hours" | "days");
+                  setExtendError(null);
+                  setExtendedNotice(false);
+                }}
+                disabled={busy}
+                className="w-24 rounded-none border-0 border-b border-ink-muted bg-transparent px-0 py-1 font-mono text-sm text-ink focus:border-ink-accent focus:outline-none disabled:cursor-not-allowed disabled:text-ink-muted"
+              >
+                <option value="hours">hours</option>
+                <option value="days">days</option>
+              </select>
+              <Button
+                onPaper
+                variant="ghost"
+                type="button"
+                onClick={handleExtendSubmission}
+                disabled={busy}
+              >
+                {extendingSubmission ? "extending…" : "extend"}
+              </Button>
+            </div>
+            {extendError ? (
+              <div className="mt-3">
+                <FormError onPaper>{extendError}</FormError>
+              </div>
+            ) : null}
+            <p role="status" className="mt-3 text-sm leading-[1.72] text-ink-muted">
+              {extendedNotice ? "submissions extended. the new deadline is shown above." : ""}
+            </p>
+          </div>
         ) : null}
       </>
     );

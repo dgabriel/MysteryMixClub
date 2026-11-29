@@ -10,6 +10,7 @@ import {
   deleteSubmission,
   editNote,
   editSubmission,
+  extendSubmissionDeadline,
   extendVotingDeadline,
   getClub,
   getClubMembers,
@@ -50,6 +51,7 @@ vi.mock("../services/api", async () => {
     getResults: vi.fn(),
     updateMix: vi.fn(),
     extendVotingDeadline: vi.fn(),
+    extendSubmissionDeadline: vi.fn(),
     submitSong: vi.fn(),
     editSubmission: vi.fn(),
     deleteSubmission: vi.fn(),
@@ -78,6 +80,7 @@ const mockGetPlaylist = vi.mocked(getPlaylist);
 const mockGetResults = vi.mocked(getResults);
 const mockUpdateMix = vi.mocked(updateMix);
 const mockExtendVotingDeadline = vi.mocked(extendVotingDeadline);
+const mockExtendSubmissionDeadline = vi.mocked(extendSubmissionDeadline);
 const mockGetMyVotes = vi.mocked(getMyVotes);
 const mockCastVotes = vi.mocked(castVotes);
 const mockGetNotes = vi.mocked(getNotes);
@@ -1281,6 +1284,106 @@ describe("MixDetailRoute", () => {
       // A closed mix has no admin tools at all — not even the disclosure.
       expect(screen.queryByRole("button", { name: /^admin tools$/i })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "extend voting" })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("extending the submission deadline (MysteryMixClub-ef7m)", () => {
+    beforeEach(() => {
+      mockGetMix.mockResolvedValue(
+        mix({ state: "open_submission", submission_deadline: "2026-12-01T12:00:00Z" }),
+      );
+    });
+
+    it("shows 'extend submissions' under the open-voting button while open_submission", async () => {
+      const user = userEvent.setup();
+      renderMix();
+      await openAdminTools(user);
+      expect(await screen.findByText("extend submissions")).toBeInTheDocument();
+      expect(screen.getByLabelText("extend submissions by")).toHaveValue(1);
+      expect(screen.getByLabelText("unit")).toHaveValue("days");
+      expect(screen.getByRole("button", { name: "extend" })).toBeInTheDocument();
+    });
+
+    it("sends days converted to hours and confirms", async () => {
+      mockExtendSubmissionDeadline.mockResolvedValue(
+        mix({ state: "open_submission", submission_deadline: "2026-12-03T12:00:00Z" }),
+      );
+      const user = userEvent.setup();
+      renderMix();
+      await openAdminTools(user);
+      fireEvent.change(await screen.findByLabelText("extend submissions by"), {
+        target: { value: "2" },
+      });
+      await user.click(screen.getByRole("button", { name: "extend" }));
+
+      expect(mockExtendSubmissionDeadline).toHaveBeenCalledWith("r1", 48);
+      expect(await screen.findByText(/submissions extended\./i)).toBeInTheDocument();
+    });
+
+    it("sends hours as-is", async () => {
+      mockExtendSubmissionDeadline.mockResolvedValue(
+        mix({ state: "open_submission", submission_deadline: "2026-12-01T18:00:00Z" }),
+      );
+      const user = userEvent.setup();
+      renderMix();
+      await openAdminTools(user);
+      fireEvent.change(await screen.findByLabelText("extend submissions by"), {
+        target: { value: "6" },
+      });
+      await user.selectOptions(screen.getByLabelText("unit"), "hours");
+      await user.click(screen.getByRole("button", { name: "extend" }));
+
+      expect(mockExtendSubmissionDeadline).toHaveBeenCalledWith("r1", 6);
+    });
+
+    it("blocks more than 7 days without calling the API", async () => {
+      const user = userEvent.setup();
+      renderMix();
+      await openAdminTools(user);
+      fireEvent.change(await screen.findByLabelText("extend submissions by"), {
+        target: { value: "8" },
+      });
+      await user.click(screen.getByRole("button", { name: "extend" }));
+
+      expect(await screen.findByText(/up to 7 days at a time/i)).toBeInTheDocument();
+      expect(mockExtendSubmissionDeadline).not.toHaveBeenCalled();
+    });
+
+    it("blocks zero or a blank amount without calling the API", async () => {
+      const user = userEvent.setup();
+      renderMix();
+      await openAdminTools(user);
+      fireEvent.change(await screen.findByLabelText("extend submissions by"), {
+        target: { value: "0" },
+      });
+      await user.click(screen.getByRole("button", { name: "extend" }));
+
+      expect(await screen.findByText(/whole number of hours or days/i)).toBeInTheDocument();
+      expect(mockExtendSubmissionDeadline).not.toHaveBeenCalled();
+    });
+
+    it("shows the server's error when the extension fails", async () => {
+      const { ApiError } =
+        await vi.importActual<typeof import("../services/api")>("../services/api");
+      mockExtendSubmissionDeadline.mockRejectedValue(
+        new ApiError(409, "mystery mix is not open for submissions"),
+      );
+      const user = userEvent.setup();
+      renderMix();
+      await openAdminTools(user);
+      await user.click(await screen.findByRole("button", { name: "extend" }));
+
+      expect(await screen.findByText(/not open for submissions/i)).toBeInTheDocument();
+      expect(screen.queryByText(/submissions extended\./i)).not.toBeInTheDocument();
+    });
+
+    it("is not shown while voting", async () => {
+      mockGetMix.mockResolvedValue(mix({ state: "open_voting" }));
+      const user = userEvent.setup();
+      renderMix();
+      await openAdminTools(user);
+      await screen.findByRole("button", { name: "extend voting" });
+      expect(screen.queryByText("extend submissions")).not.toBeInTheDocument();
     });
   });
 

@@ -1397,3 +1397,140 @@ async def test_extend_submission_resets_warning_markers(client, db_session):
     # Halfway and last-few are not about the deadline moving; they stay sent.
     assert refreshed.push_submission_halfway_sent_at == sent
     assert refreshed.push_submission_last_few_sent_at == sent
+
+
+# --------------------------------------------------------------------------- #
+# Reopen voting: closed -> open_voting (MysteryMixClub-233o)
+# --------------------------------------------------------------------------- #
+
+
+def _reopen_url(mix_id) -> str:
+    return f"/api/v1/mixes/{mix_id}/reopen-voting"
+
+
+async def _closed_mix_missing_one_vote(client, db_session, *, total_mixes: int = 3):
+    """Three players all submit; two vote, then the organizer closes the mix.
+    Returns (club, organizer, member, late_voter, mix id str, submission ids)."""
+    organizer = await _seed_user(db_session, "org@example.com")
+    member = await _seed_user(db_session, "member@example.com")
+    late = await _seed_user(db_session, "phil@example.com")
+    club = await _seed_club(db_session, organizer, total_mixes=total_mixes)
+    await _add_member(db_session, club.id, member)
+    await _add_member(db_session, club.id, late)
+    rid = (await _create_mix(client, club.id, organizer.id)).json()["id"]
+    mix_id = uuid.UUID(rid)
+    subs = {
+        "org": await _add_submission_ret(db_session, mix_id, organizer),
+        "member": await _add_submission_ret(db_session, mix_id, member),
+        "late": await _add_submission_ret(db_session, mix_id, late),
+    }
+    assert (await _advance(client, rid, organizer.id, "open_voting")).status_code == 200
+    await _add_vote(db_session, mix_id, organizer, subs["member"])
+    await _add_vote(db_session, mix_id, member, subs["org"])
+    assert (await _advance(client, rid, organizer.id, "closed")).status_code == 200
+    return club, organizer, member, late, rid, subs
+
+
+async def test_reopen_voting_requires_auth(client, db_session):
+    _club, _org, _m, _late, rid, _subs = await _closed_mix_missing_one_vote(client, db_session)
+    assert (await client.post(_reopen_url(rid))).status_code == 401
+
+
+async def test_reopen_voting_non_organizer_forbidden(client, db_session):
+    _club, _org, member, _late, rid, _subs = await _closed_mix_missing_one_vote(client, db_session)
+    resp = await client.post(_reopen_url(rid), headers=_auth(member.id))
+    assert resp.status_code == 403, resp.text
+
+
+@pytest.mark.parametrize("state", ["open_submission", "open_voting"])
+async def test_reopen_voting_requires_closed_mix(client, db_session, state):
+    organizer = await _seed_user(db_session, "org@example.com")
+    club = await _seed_club(db_session, organizer)
+    rid = (await _create_mix(client, club.id, organizer.id)).json()["id"]
+    await _add_submission(db_session, uuid.UUID(rid), organizer)
+    if state == "open_voting":
+        assert (await _advance(client, rid, organizer.id, "open_voting")).status_code == 200
+    resp = await client.post(_reopen_url(rid), headers=_auth(organizer.id))
+    assert resp.status_code == 409, resp.text
+
+
+async def test_reopen_voting_keeps_votes_and_stamps_fresh_window(client, db_session):
+    club, organizer, _m, _late, rid, _subs = await _closed_mix_missing_one_vote(client, db_session)
+    mix_id = uuid.UUID(rid)
+    sent = datetime.now(timezone.utc) - timedelta(days=1)
+    mix_ = await db_session.get(Mix, mix_id)
+    mix_.voting_warning_sent_at = sent
+    mix_.push_voting_reminder_sent_at = sent
+    mix_.push_voting_halfway_sent_at = sent
+    mix_.push_voting_due_morning_sent_at = sent
+    await db_session.commit()
+
+    before = datetime.now(timezone.utc)
+    resp = await client.post(_reopen_url(rid), headers=_auth(organizer.id))
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["state"] == "open_voting"
+    deadline = datetime.fromisoformat(body["voting_deadline"])
+    assert deadline > before + timedelta(hours=1)
+    assert body["voted_count"] == 2
+
+    db_session.expire_all()
+    refreshed = await db_session.get(Mix, mix_id)
+    assert refreshed.closed_at is None
+    assert refreshed.voting_warning_sent_at is None
+    assert refreshed.push_voting_reminder_sent_at is None
+    assert refreshed.push_voting_halfway_sent_at is None
+    assert refreshed.push_voting_due_morning_sent_at is None
+    votes = (await db_session.scalars(select(Vote).where(Vote.mix_id == mix_id))).all()
+    assert len(votes) == 2
+
+
+async def test_reopen_voting_runs_alongside_next_mix(client, db_session):
+    club, organizer, _m, late, rid, subs = await _closed_mix_missing_one_vote(client, db_session)
+    club_id = club.id
+    next_rid = (await _create_mix(client, club_id, organizer.id)).json()["id"]
+
+    assert (await client.post(_reopen_url(rid), headers=_auth(organizer.id))).status_code == 200
+
+    # The late voter's ballot meets quorum and re-closes the mix; the next mix,
+    # already collecting submissions, is untouched.
+    vote = await client.post(
+        f"/api/v1/mixes/{rid}/votes",
+        json={"submission_ids": [str(subs["org"])]},
+        headers=_auth(late.id),
+    )
+    assert vote.status_code == 200, vote.text
+
+    reopened = (await client.get(f"/api/v1/mixes/{rid}", headers=_auth(organizer.id))).json()
+    nxt = (await client.get(f"/api/v1/mixes/{next_rid}", headers=_auth(organizer.id))).json()
+    assert reopened["state"] == "closed"
+    assert nxt["state"] == "open_submission"
+    db_session.expire_all()
+    refreshed_club = await db_session.get(Club, club_id)
+    assert refreshed_club.current_mix == 2
+    assert refreshed_club.state == "active"
+
+
+async def test_reopen_voting_final_mix_uncompletes_then_recompletes_club(client, db_session):
+    club, organizer, _m, late, rid, subs = await _closed_mix_missing_one_vote(
+        client, db_session, total_mixes=1
+    )
+    # Capture ids before expire_all (async-session MissingGreenlet trap).
+    club_id, org_id, late_id = club.id, organizer.id, late.id
+    db_session.expire_all()
+    assert (await db_session.get(Club, club_id)).state == "complete"
+
+    assert (await client.post(_reopen_url(rid), headers=_auth(org_id))).status_code == 200
+    db_session.expire_all()
+    reopened_club = await db_session.get(Club, club_id)
+    assert reopened_club.state == "active"
+    assert reopened_club.completed_at is None
+
+    vote = await client.post(
+        f"/api/v1/mixes/{rid}/votes",
+        json={"submission_ids": [str(subs["org"])]},
+        headers=_auth(late_id),
+    )
+    assert vote.status_code == 200, vote.text
+    db_session.expire_all()
+    assert (await db_session.get(Club, club_id)).state == "complete"

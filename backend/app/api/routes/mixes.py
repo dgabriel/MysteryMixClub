@@ -1053,6 +1053,73 @@ async def extend_submission_deadline(
     )
 
 
+@router.post("/mixes/{round_id}/reopen-voting", response_model=MixResponse)
+async def reopen_voting(
+    round_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> MixResponse:
+    """Move a closed mix back to ``open_voting`` (MysteryMixClub-233o).
+
+    For a member who missed voting. The second sanctioned backward step after
+    MYS-168's rollback. Organizer or co-organizer only. The row is locked and
+    re-verified like the other phase moves.
+
+    * Votes already cast are kept; voting gets a fresh club-default window.
+    * The next mix is left exactly as it is. If it already auto-opened, the two
+      run alongside each other. When this mix closes again,
+      ``advance_mix_state`` finds no *pending* next mix and opens nothing.
+    * Reopening the final mix un-completes the club; closing it again
+      completes it again.
+    * Silent, like the rollback: the organizer tells the club. The re-close
+      sends the usual "results are in" notice with the updated results.
+    * No playlist job: the Spotify playlist from the first voting pass still
+      holds exactly these submissions.
+    """
+    mix_ = await _load_mix(round_id, db)
+    club = await _load_club_as_organizer(
+        mix_.club_id, current_user, db, "only an organizer or co-organizer can reopen voting"
+    )
+
+    locked = await db.scalar(
+        select(Mix)
+        .where(Mix.id == mix_.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None or locked.state != "closed":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="only a completed mystery mix can reopen for voting",
+        )
+
+    now = datetime.now(timezone.utc)
+    locked.state = "open_voting"
+    locked.closed_at = None
+    locked.voting_opened_at = now
+    locked.voting_deadline = compute_phase_deadline(club, "voting", now)
+    # Re-arm the voting nudges for the new window.
+    locked.voting_warning_sent_at = None
+    locked.push_voting_reminder_sent_at = None
+    locked.push_voting_halfway_sent_at = None
+    locked.push_voting_due_morning_sent_at = None
+    if club.state == "complete":
+        club.state = "active"
+        club.completed_at = None
+
+    await db.commit()
+    await db.refresh(locked)
+    return _to_response(
+        locked,
+        await _submission_count(locked.id, db),
+        await _member_count(locked.club_id, db),
+        await _voted_count(locked.id, db),
+        await _voting_eligible_count(locked.id, db),
+        viewer_submitted=await _viewer_submitted(locked.id, current_user.id, db),
+        viewer_voted=await _viewer_voted(locked.id, current_user.id, db),
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Playlist (MYS-18 slice B)
 # --------------------------------------------------------------------------- #

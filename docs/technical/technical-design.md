@@ -600,7 +600,6 @@ GET    /mixes/:id             Get mystery mix detail
 PATCH  /mixes/:id             Update mystery mix (organizer only: theme, deadlines, state — co-organizers now have parity, MYS-99)
 POST   /mixes/:id/extend-voting      Push the voting deadline to a chosen time, up to 48h later (organizer only, MYS-180)
 POST   /mixes/:id/extend-submission  Push the submission deadline out by {hours} (1..168), from the later of the current deadline and now; notifies the club (organizer only, MysteryMixClub-ef7m)
-POST   /mixes/:id/reopen-voting  Move a closed mix back to open_voting with a fresh club-default window; votes kept, next mix untouched, final mix un-completes the club; silent (organizer only, MysteryMixClub-233o)
 GET    /mixes/:id/playlist    Get mystery mix playlist with cross-platform links (§8)
 GET    /mixes/:id/results     Get mystery mix results (scores, Most Noted, vote breakdown, per-song voter identity once closed — MYS-173)
 ```

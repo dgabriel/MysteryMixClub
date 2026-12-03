@@ -12,7 +12,6 @@ import {
   editSubmission,
   extendSubmissionDeadline,
   extendVotingDeadline,
-  reopenVoting,
   getClub,
   getClubMembers,
   getMyMembership,
@@ -53,7 +52,6 @@ vi.mock("../services/api", async () => {
     updateMix: vi.fn(),
     extendVotingDeadline: vi.fn(),
     extendSubmissionDeadline: vi.fn(),
-    reopenVoting: vi.fn(),
     submitSong: vi.fn(),
     editSubmission: vi.fn(),
     deleteSubmission: vi.fn(),
@@ -83,7 +81,6 @@ const mockGetResults = vi.mocked(getResults);
 const mockUpdateMix = vi.mocked(updateMix);
 const mockExtendVotingDeadline = vi.mocked(extendVotingDeadline);
 const mockExtendSubmissionDeadline = vi.mocked(extendSubmissionDeadline);
-const mockReopenVoting = vi.mocked(reopenVoting);
 const mockGetMyVotes = vi.mocked(getMyVotes);
 const mockCastVotes = vi.mocked(castVotes);
 const mockGetNotes = vi.mocked(getNotes);
@@ -1281,77 +1278,12 @@ describe("MixDetailRoute", () => {
 
     it("is not rendered once the mix is closed", async () => {
       mockGetMix.mockResolvedValue(mix({ state: "closed" }));
-      const user = userEvent.setup();
       renderMix();
       // The API state is still `closed`; the label people read is "completed".
       await screen.findByText(/completed/i);
-      // A closed mix's only admin tool is reopening voting (MysteryMixClub-233o).
-      await openAdminTools(user);
-      await screen.findByRole("button", { name: "reopen voting" });
-      expect(screen.queryByRole("button", { name: "extend voting" })).not.toBeInTheDocument();
-    });
-  });
-
-  describe("reopening voting on a closed mix (MysteryMixClub-233o)", () => {
-    beforeEach(() => {
-      mockGetMix.mockResolvedValue(mix({ state: "closed" }));
-    });
-
-    it("asks for confirmation, then reopens and reloads", async () => {
-      mockReopenVoting.mockImplementation(async () => {
-        mockGetMix.mockResolvedValue(mix({ state: "open_voting" }));
-        return mix({ state: "open_voting" });
-      });
-      const user = userEvent.setup();
-      renderMix();
-      await openAdminTools(user);
-      await user.click(await screen.findByRole("button", { name: "reopen voting" }));
-      expect(mockReopenVoting).not.toHaveBeenCalled();
-      expect(screen.getByText(/votes already cast are kept/i)).toBeInTheDocument();
-
-      await user.click(screen.getByRole("button", { name: "yes, reopen voting" }));
-      expect(mockReopenVoting).toHaveBeenCalledWith("r1");
-      await waitFor(() => expect(mockGetMix.mock.calls.length).toBeGreaterThan(1));
-    });
-
-    it("cancel backs out without calling the API", async () => {
-      const user = userEvent.setup();
-      renderMix();
-      await openAdminTools(user);
-      await user.click(await screen.findByRole("button", { name: "reopen voting" }));
-      await user.click(screen.getByRole("button", { name: "cancel" }));
-      expect(mockReopenVoting).not.toHaveBeenCalled();
-      expect(screen.getByRole("button", { name: "reopen voting" })).toBeInTheDocument();
-    });
-
-    it("shows the server's error when reopening fails", async () => {
-      const { ApiError } =
-        await vi.importActual<typeof import("../services/api")>("../services/api");
-      mockReopenVoting.mockRejectedValue(
-        new ApiError(409, "only a completed mystery mix can reopen for voting"),
-      );
-      const user = userEvent.setup();
-      renderMix();
-      await openAdminTools(user);
-      await user.click(await screen.findByRole("button", { name: "reopen voting" }));
-      await user.click(screen.getByRole("button", { name: "yes, reopen voting" }));
-      expect(await screen.findByText(/can reopen for voting/i)).toBeInTheDocument();
-    });
-
-    it("is not offered to a plain member", async () => {
-      setAuth(OTHER);
-      renderMix();
-      await screen.findByText(/completed/i);
+      // A closed mix has no admin tools at all — not even the disclosure.
       expect(screen.queryByRole("button", { name: /^admin tools$/i })).not.toBeInTheDocument();
-    });
-
-    it("is not offered while the mix is still voting", async () => {
-      mockGetMix.mockResolvedValue(mix({ state: "open_voting" }));
-      const user = userEvent.setup();
-      renderMix();
-      await openAdminTools(user);
-      await screen.findByRole("button", { name: "extend voting" });
-      expect(screen.queryByRole("button", { name: "reopen voting" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "extend voting" })).not.toBeInTheDocument();
     });
   });
 

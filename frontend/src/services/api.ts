@@ -1306,19 +1306,6 @@ export async function extendSubmissionDeadline(mixId: string, hours: number): Pr
   return (await res.json()) as Mix;
 }
 
-/** Move a closed mix back to open_voting with a fresh club-default voting
- *  window, keeping the votes already cast (organizer only,
- *  MysteryMixClub-233o). For a member who missed voting. */
-export async function reopenVoting(mixId: string): Promise<Mix> {
-  const res = await authenticatedRequest(`/api/v1/mixes/${mixId}/reopen-voting`, {
-    method: "POST",
-  });
-  if (!res.ok) {
-    throw new ApiError(res.status, await readErrorMessage(res));
-  }
-  return (await res.json()) as Mix;
-}
-
 /** The fields needed to add or replace a submitted song. Shared by submitSong
  *  (add) and editSubmission (replace one). `participation_mode` is a per-player
  *  mix stance the backend keeps uniform across all your songs (MYS-116). */

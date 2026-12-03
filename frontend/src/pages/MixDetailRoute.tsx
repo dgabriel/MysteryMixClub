@@ -20,7 +20,6 @@ import {
   getResults,
   getMix,
   getVoteCounts,
-  reopenVoting,
   reportNote,
   submitSong,
   updateMix,
@@ -194,7 +193,6 @@ export function MixDetailRoute() {
   const [rollingBack, setRollingBack] = useState(false);
   const [extendingVoting, setExtendingVoting] = useState(false);
   const [extendingSubmission, setExtendingSubmission] = useState(false);
-  const [reopeningVoting, setReopeningVoting] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [casting, setCasting] = useState(false);
@@ -620,23 +618,6 @@ export function MixDetailRoute() {
     }
   }
 
-  // Organizer: reopen voting on a closed mix for a member who missed it
-  // (MysteryMixClub-233o). Votes already cast are kept; results return when
-  // it closes again.
-  async function handleReopenVoting() {
-    if (!id) return;
-    setReopeningVoting(true);
-    setActionError(null);
-    try {
-      await reopenVoting(id);
-      await load();
-    } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : "couldn't reopen voting.");
-    } finally {
-      setReopeningVoting(false);
-    }
-  }
-
   if (loading) {
     return (
       <PaperSurface nested>
@@ -761,8 +742,6 @@ export function MixDetailRoute() {
                 extendingVoting={extendingVoting}
                 onExtendSubmission={handleExtendSubmission}
                 extendingSubmission={extendingSubmission}
-                onReopenVoting={handleReopenVoting}
-                reopeningVoting={reopeningVoting}
                 totalVotes={voteCounts.reduce((sum, entry) => sum + entry.vote_count, 0)}
                 casualClub={!!club?.default_vibe_mode}
               />
@@ -882,8 +861,6 @@ function OrganizerControls({
   extendingVoting,
   onExtendSubmission,
   extendingSubmission,
-  onReopenVoting,
-  reopeningVoting,
   totalVotes,
   casualClub,
 }: {
@@ -899,8 +876,6 @@ function OrganizerControls({
   extendingVoting: boolean;
   onExtendSubmission: (hours: number) => Promise<boolean>;
   extendingSubmission: boolean;
-  onReopenVoting: () => void;
-  reopeningVoting: boolean;
   totalVotes: number;
   /** Club-wide casual mode (MYS-256) — no real competitive voting happens for
    *  an all-vibing club, so the open_submission → open_voting transition
@@ -933,10 +908,8 @@ function OrganizerControls({
   // rectangles competing with the mix itself. Tidied away, not removed — one
   // click brings the whole set back.
   const [toolsOpen, setToolsOpen] = useState(false);
-  // Reopen voting on a closed mix (MysteryMixClub-233o). Confirmed, because it
-  // takes the results down until the mix closes again.
-  const [confirmingReopenVoting, setConfirmingReopenVoting] = useState(false);
 
+  if (state === "closed") return null;
   const next: MixState =
     state === "pending"
       ? "open_submission"
@@ -957,8 +930,7 @@ function OrganizerControls({
       : casualClub && next === "open_voting"
         ? "revealing…"
         : "opening…";
-  const busy =
-    advancing || rollingBack || extendingVoting || extendingSubmission || reopeningVoting;
+  const busy = advancing || rollingBack || extendingVoting || extendingSubmission;
 
   // Bounds for the extend picker: must be after the current deadline, and no
   // more than 48h past it (MYS-180) — mirrors the API's own validation so the
@@ -1012,7 +984,6 @@ function OrganizerControls({
     if (!next) {
       setConfirmingClose(false);
       setConfirmingRollback(false);
-      setConfirmingReopenVoting(false);
       setExtendingOpen(false);
       setExtendError(null);
       setExtendedNotice(false);
@@ -1029,44 +1000,6 @@ function OrganizerControls({
   /** What sits inside the disclosure: a confirm step, the extend picker, or
    *  the tools themselves. Only one is ever showing. */
   function panel() {
-    if (state === "closed") {
-      if (confirmingReopenVoting) {
-        return (
-          <div className="space-y-4">
-            <p className="text-sm leading-[1.72] text-ink-muted">
-              this reopens voting with a fresh window so anyone who missed it can vote. votes
-              already cast are kept, and the results come back when it closes again.
-            </p>
-            <div className="flex items-center gap-4">
-              <Button onPaper type="button" onClick={onReopenVoting} disabled={reopeningVoting}>
-                {reopeningVoting ? "reopening…" : "yes, reopen voting"}
-              </Button>
-              <Button
-                onPaper
-                variant="ghost"
-                type="button"
-                onClick={() => setConfirmingReopenVoting(false)}
-                disabled={reopeningVoting}
-              >
-                cancel
-              </Button>
-            </div>
-          </div>
-        );
-      }
-      return (
-        <Button
-          onPaper
-          variant="ghost"
-          type="button"
-          onClick={() => setConfirmingReopenVoting(true)}
-          disabled={busy}
-        >
-          reopen voting
-        </Button>
-      );
-    }
-
     if (next === "closed" && confirmingClose) {
       return (
         <div className="space-y-4">

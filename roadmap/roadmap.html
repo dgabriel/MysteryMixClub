@@ -81,7 +81,7 @@
   .more { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line-soft); display: grid; gap: 6px; }
   .more p { margin: 0; color: var(--muted); }
   .kids { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-  .kids .mono { color: var(--muted); margin-right: 6px; }
+  .kids li { display: flex; gap: 6px; align-items: baseline; }
   .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 
   input[type="text"], textarea, select { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
@@ -104,6 +104,22 @@
   aside li .grow { flex: 1; min-width: 0; }
   aside li select { font-size: 11px; padding: 0 2px; }
   .ok { color: var(--ok); }
+
+  /* click an id to copy it; click a title to read the whole bead */
+  .idbtn { background: none; border: 0; padding: 0; cursor: copy; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; white-space: nowrap; }
+  .idbtn:hover { color: var(--accent); text-decoration: underline; }
+  .textbtn { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+  .textbtn:hover { text-decoration: underline; }
+  .panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 100vw); z-index: 10; overflow-y: auto; background: var(--bg); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(0,0,0,0.25); padding: 10px 14px 24px; }
+  .panel .bar-top { display: flex; align-items: center; gap: 10px; position: sticky; top: -10px; background: var(--bg); padding: 4px 0 8px; }
+  .panel .bar-top .spacer { flex: 1; }
+  .panel h2 { font-size: 15px; margin: 4px 0 6px; line-height: 1.35; }
+  .panel .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+  .panel h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 14px 0 4px; }
+  .panel .text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+  .panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+  .panel li { display: flex; gap: 6px; align-items: baseline; }
+  .panel li.closed .textbtn { color: var(--muted); text-decoration: line-through; }
 
   .toast { position: fixed; right: 12px; bottom: 12px; background: var(--text); color: var(--bg); border-radius: 4px; padding: 6px 10px; max-width: min(420px, calc(100vw - 24px)); opacity: 0; pointer-events: none; transition: opacity 120ms; }
   .toast.show { opacity: 1; }
@@ -149,6 +165,8 @@
   </aside>
 </div>
 
+<section class="panel" id="panel" role="dialog" aria-label="Bead details" hidden></section>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <!-- Snapshot written by `scripts/roadmap.py sync`. Edit bd, not this block. -->
@@ -158,9 +176,15 @@
   "columns": ["now", "next", "later"],
   "cards": [
     {"children_closed": 47, "children_open": [{"id": "MysteryMixClub-4vii.20", "status": "in_progress", "title": "Automate iOS archive + TestFlight upload via fastlane on a self-hosted runner"}, {"id": "MysteryMixClub-4vii.22", "status": "open", "title": "Decide whether to tighten Google's silent email-match relink (identity-conflict hardening)"}, {"id": "MysteryMixClub-4vii.23", "status": "open", "title": "Finish App Store Connect IAP submission for the tip jar (bundle with a future app version)"}, {"id": "MysteryMixClub-4vii.46", "status": "in_progress", "title": "App Store release gate: complete Guideline 1.2 moderation"}, {"id": "MysteryMixClub-4vii.6", "status": "open", "title": "backend: add FOR UPDATE locking to mix-opening state checks"}], "children_total": 52, "column": "now", "id": "MysteryMixClub-4vii", "priority": 1, "status": "open", "summary": "Dawn's directive 2026-09-13: build out the full iOS member app now, aggressively, stopping only short of super-admin functionality (which stays web-only per the PRD's own IOS-05 note: 'Exceptional platform-admin operations remain on web'). Architecture: point the Capacitor iOS b…", "title": "iOS milestone 2: run the real web app in the Capacitor shell (minus super-admin)", "type": "epic"},
-    {"children_closed": 0, "children_open": [], "children_total": 0, "column": "now", "id": "MysteryMixClub-01u3", "priority": 2, "status": "open", "summary": "Follow-up to MysteryMixClub-sdfd, which fixed the lie but not the blindness. The Apple row now says \"in your library\" on a plain page load, because the gap is only ever reported in the response to POST /mixes/{id}/apple-playlist and is never persisted. Spotify recomputes its gap…", "title": "Persist the Apple playlist gap so a revisit can report it", "type": "feature"},
     {"children_closed": 0, "children_open": [], "children_total": 0, "column": "now", "id": "MysteryMixClub-jzbp", "priority": 2, "status": "in_progress", "summary": "A Now / Next / Later roadmap board Dawn can see and rearrange without dictating changes in chat. Design recorded in ADR 0040. - roadmap/roadmap.html: one self-contained page, checked into git, with the board's JSON snapshot embedded (opens read-only from disk). Cards = bd issues…", "title": "Visual roadmap board that syncs with bd (single HTML page + local server)", "type": "feature"},
-    {"children_closed": 0, "children_open": [], "children_total": 0, "column": "next", "id": "MysteryMixClub-v21m", "priority": 2, "status": "open", "summary": "Design System v1.0's style tile specifies a mobile bottom nav (sunken surface, hairline top border, amber active item, mono micro labels) with four items: Now / Explore / Scores / Profile. The redesign (epic MysteryMixClub-0fnf) deliberately did NOT adopt it: those four items do…", "title": "Adopt the design system's bottom-nav pattern (navigation change, needs a decision)", "type": "feature"}
+    {"children_closed": 0, "children_open": [], "children_total": 0, "column": "now", "id": "MysteryMixClub-cw8k", "priority": 3, "status": "open", "summary": "From Dawn's issue list (2026-09-25), explicitly after the iOS release. (1) Redesign /home from a bare list of clubs into a hub-like page (may absorb part of the navigation work in v21m). (2) Drop the synthesizer app toy into the hub, plus an Easter egg link to it elsewhere in th…", "title": "Post-release: redesign the landing page as a hub, with a synthesizer toy and an Easter egg", "type": "feature"},
+    {"children_closed": 0, "children_open": [], "children_total": 0, "column": "next", "id": "MysteryMixClub-v21m", "priority": 2, "status": "open", "summary": "Design System v1.0's style tile specifies a mobile bottom nav (sunken surface, hairline top border, amber active item, mono micro labels) with four items: Now / Explore / Scores / Profile. The redesign (epic MysteryMixClub-0fnf) deliberately did NOT adopt it: those four items do…", "title": "Adopt the design system's bottom-nav pattern (navigation change, needs a decision)", "type": "feature"},
+    {"children_closed": 0, "children_open": [], "children_total": 0, "column": "next", "id": "MysteryMixClub-01u3", "priority": 2, "status": "open", "summary": "Follow-up to MysteryMixClub-sdfd, which fixed the lie but not the blindness. The Apple row now says \"in your library\" on a plain page load, because the gap is only ever reported in the response to POST /mixes/{id}/apple-playlist and is never persisted. Spotify recomputes its gap…", "title": "Persist the Apple playlist gap so a revisit can report it", "type": "feature"},
+    {"children_closed": 0, "children_open": [], "children_total": 0, "column": "next", "id": "MysteryMixClub-fcie4l.1", "priority": 3, "status": "open", "summary": "We want visibility into which routes/pages users actually visit in the app. Nginx access logs only show requests hit by the SPA shell + API calls, not client-side route navigation, so there's no way to see in-app traffic today. Needs to comply with the privacy architecture (docs…", "title": "Add anonymized route/pageview tracking", "type": "feature"},
+    {"children_closed": 0, "children_open": [], "children_total": 0, "column": "next", "id": "MysteryMixClub-q2d9", "priority": 3, "status": "open", "summary": "An existing MMC account (created via password/magic link/Google) that tries Sign in with Apple for the first time, choosing Hide My Email, gets refused with a 409 and no recovery path. Why: backend/app/api/routes/auth.py's _resolve_identity_account deliberately does NOT auto-lin…", "title": "No way to link Apple Sign-In to an existing account when Hide My Email is used", "type": "feature"},
+    {"children_closed": 0, "children_open": [], "children_total": 0, "column": "next", "id": "MysteryMixClub-ucsmr6", "priority": 4, "status": "open", "summary": "**Raw idea from user testing** — exact shape not yet defined. Candidates raised while triaging: * A one-off gift mix outside the normal club structure (just you + one friend) * A one-time guest invite into an existing club's current mix, without full membership Needs a product c…", "title": "New feature idea: make a mix for a friend (needs scoping)", "type": "feature"},
+    {"children_closed": 0, "children_open": [], "children_total": 0, "column": "later", "id": "MysteryMixClub-233o", "priority": 2, "status": "open", "summary": "Client emergency: a member (Phil) missed voting on a closed mix. Add an organizer action that moves a closed mix back to open_voting with a fresh club-default voting window. Runs alongside the next mix if it already opened (no auto-open on re-close). Existing votes kept; results…", "title": "Let organizers reopen voting on a closed mix", "type": "feature"},
+    {"children_closed": 0, "children_open": [], "children_total": 0, "column": "later", "id": "MysteryMixClub-cfgczc", "priority": 4, "status": "open", "summary": "Currently a club invite is a shareable link the organizer copies and sends themselves (any channel). Add a direct path: the organizer enters an invitee's email address in-app, and MysteryMixClub sends the club invite link to that address via Resend (same mailer as magic-link/not…", "title": "Invite via email: club admin enters an email, invite link is sent there", "type": "feature"}
   ],
   "shipped": [
   ]
@@ -188,9 +212,98 @@
     for (const kid of kids) if (kid) node.append(kid);
     return node;
   };
-  // "MysteryMixClub-4vii.23" shows as "4vii.23"; the full id stays in the tooltip.
+  // "MysteryMixClub-4vii.23" shows as "4vii.23"; clicking it copies the full id,
+  // ready to paste into a question about it.
   const shortId = (id) => id.replace(/^[^-]+-/, "");
-  const idTag = (id) => el("span", { class: "mono muted", text: shortId(id), title: id });
+  const idTag = (id, full = false) => el("button", {
+    class: "idbtn", type: "button", text: full ? id : shortId(id), title: `Copy ${id}`, "aria-label": `Copy ${id}`,
+    onclick: (e) => { e.stopPropagation(); copyId(id); },
+  });
+
+  async function copyId(id) {
+    try {
+      await navigator.clipboard.writeText(id);
+    } catch (err) {
+      // file:// pages may not get the async clipboard; fall back to a selection copy
+      const ta = el("textarea", { readonly: true, style: "position:fixed;opacity:0" });
+      ta.value = id;
+      document.body.append(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      if (!ok) return toast(`Couldn't copy. The id is ${id}`, true);
+    }
+    toast(`Copied ${id}`);
+  }
+
+  // --- detail panel --------------------------------------------------------
+  const SECTIONS = [["description", "Description"], ["design", "Design"], ["acceptance_criteria", "Acceptance criteria"], ["notes", "Notes"], ["close_reason", "Close reason"]];
+  const fmtDate = (s) => (s ? new Date(s).toLocaleDateString() : null);
+
+  async function openPanel(id) {
+    if (!live) return;
+    const panel = $("#panel");
+    let d;
+    document.documentElement.style.cursor = "progress"; // bd takes a moment
+    try {
+      const res = await fetch("/api/detail?id=" + encodeURIComponent(id), { cache: "no-store" });
+      d = await res.json();
+      if (!res.ok) throw new Error(d.error || "could not read the bead");
+    } catch (err) {
+      toast(err.message, true);
+      return;
+    } finally {
+      document.documentElement.style.cursor = "";
+    }
+    const meta = el("div", { class: "meta" },
+      d.issue_type ? el("span", { class: "tag", text: d.issue_type }) : null,
+      d.priority !== undefined ? prioTag(d.priority) : null,
+      el("span", { class: "tag" + (d.status === "in_progress" ? " wip" : ""), text: (d.status || "").replace("_", " ") }),
+      ...(d.labels || []).map((l) => el("span", { class: "tag", text: l })));
+    const dates = [["created", d.created_at], ["updated", d.updated_at], ["closed", d.closed_at]]
+      .filter(([, v]) => v).map(([k, v]) => `${k} ${fmtDate(v)}`).join(" · ");
+    const body = [
+      el("div", { class: "bar-top" },
+        idTag(d.id, true),
+        el("button", { class: "btn", type: "button", text: "Copy id", onclick: () => copyId(d.id) }),
+        el("span", { class: "spacer" }),
+        el("button", { class: "btn", type: "button", text: "Close panel", "aria-label": "Close details", onclick: closePanel })),
+      el("h2", { text: d.title }),
+      meta,
+      el("div", { class: "muted", text: dates }),
+    ];
+    if (d.parent) {
+      body.push(el("h3", { text: "Parent" }), el("ul", {}, beadRow({ id: d.parent, title: "open parent" })));
+    }
+    for (const [key, label] of SECTIONS) {
+      if (d[key]) body.push(el("h3", { text: label }), el("p", { class: "text", text: d[key] }));
+    }
+    if (d.children && d.children.length) {
+      const done = d.children.filter((c) => c.status === "closed").length;
+      body.push(el("h3", { text: `Children · ${done}/${d.children.length} closed` }), el("ul", {}, ...d.children.map(beadRow)));
+    }
+    panel.replaceChildren(...body);
+    panel.hidden = false;
+    panel.scrollTop = 0;
+    panel.querySelector(".btn").focus();
+  }
+
+  // One bead in a list: the id copies, the title opens it in the panel.
+  function beadRow(b) {
+    return el("li", { class: b.status === "closed" ? "closed" : "" },
+      idTag(b.id),
+      el("button", { class: "textbtn", type: "button", text: b.title, onclick: () => openPanel(b.id) }));
+  }
+
+  // A sidebar title: opens the bead in the panel when live, plain text otherwise.
+  function titleButton(b) {
+    return live
+      ? el("button", { class: "textbtn grow", type: "button", text: b.title, title: "Show details", onclick: () => openPanel(b.id) })
+      : el("span", { class: "grow", text: b.title });
+  }
+
+  function closePanel() { $("#panel").hidden = true; }
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#panel").hidden) closePanel(); });
   const prioTag = (p) => el("span", { class: "tag p" + p, text: "P" + p });
 
   let toastTimer;
@@ -273,6 +386,7 @@
       el("span", { class: "spacer" }));
     if (live) {
       top.append(el("span", { class: "actions" },
+        el("button", { class: "link", type: "button", text: "info", "aria-label": `Details for ${card.id}`, onclick: () => openPanel(card.id) }),
         el("button", { class: "link", type: "button", text: "edit", "aria-label": `Edit ${card.id}`, onclick: () => editForm(node, card) }),
         el("button", { class: "link", type: "button", text: "close", "aria-label": `Close ${card.id}`, onclick: () => closeForm(node, card) }),
         el("button", { class: "link danger", type: "button", text: "remove", "aria-label": `Remove ${card.id} from the roadmap`, onclick: () => move(card.id, null) })));
@@ -297,7 +411,7 @@
     if (card.summary) more.append(el("p", { text: card.summary }));
     if (card.children_open && card.children_open.length) {
       more.append(el("ul", { class: "kids", "aria-label": "Open child beads" },
-        ...card.children_open.map((k) => el("li", {}, el("span", { class: "mono", text: shortId(k.id), title: k.id }), document.createTextNode(k.title)))));
+        ...card.children_open.map((k) => live ? beadRow(k) : el("li", {}, idTag(k.id), document.createTextNode(" " + k.title)))));
     }
     if (!live) return more;
     const moveSel = el("select", { "aria-label": `Column for ${card.id}` },
@@ -399,7 +513,7 @@
     $("#shipped-wrap").hidden = !(board.shipped || []).length;
     $("#shipped-count").textContent = String(shipped.length);
     $("#shipped").replaceChildren(...shipped.map((c) =>
-      el("li", {}, el("span", { class: "ok", text: "✓" }), idTag(c.id), el("span", { class: "grow", text: c.title }),
+      el("li", {}, el("span", { class: "ok", text: "✓" }), idTag(c.id), titleButton(c),
         live ? el("button", { class: "link", type: "button", text: "reopen", "aria-label": `Reopen ${c.id}`,
           onclick: () => api("reopen", { id: c.id }).then(() => toast(`${shortId(c.id)} reopened`), () => {}) }) : null)));
 
@@ -411,7 +525,7 @@
         const add = el("select", { "aria-label": `Add ${r.id} to a column` },
           el("option", { value: "", text: "add…" }), ...COLUMNS.map((c) => el("option", { value: c, text: NAMES[c] })));
         add.addEventListener("change", () => add.value && move(r.id, add.value));
-        const li = el("li", {}, idTag(r.id), prioTag(r.priority), el("span", { class: "grow", text: r.title }), add);
+        const li = el("li", {}, idTag(r.id), prioTag(r.priority), titleButton(r), add);
         draggable(li, r.id);
         return li;
       }));

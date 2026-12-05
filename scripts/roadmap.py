@@ -327,6 +327,43 @@ def read_issue(issue_id: str) -> dict:
     }
 
 
+DETAIL_FIELDS = (
+    "id",
+    "title",
+    "status",
+    "issue_type",
+    "priority",
+    "parent",
+    "labels",
+    "created_at",
+    "updated_at",
+    "closed_at",
+    "close_reason",
+    "description",
+    "design",
+    "acceptance_criteria",
+    "notes",
+)
+
+
+def issue_detail(issue_id: str) -> dict:
+    """Everything the detail panel shows: the bead's own text fields, plus its
+    children, which `bd show` doesn't list. Read-only."""
+    if not ID_RE.match(issue_id or ""):
+        raise BdError("invalid issue id")
+    issue = json.loads(bd("show", issue_id, "--json"))[0]
+    detail = {k: issue[k] for k in DETAIL_FIELDS if issue.get(k) not in (None, "", [])}
+    detail["children"] = sorted(
+        (
+            {"id": i["id"], "title": i["title"], "status": i.get("status")}
+            for i in load_issues()
+            if i.get("parent") == issue["id"]
+        ),
+        key=lambda c: (c["status"] == "closed", c["id"]),
+    )
+    return detail
+
+
 def do_edit(payload: dict) -> None:
     current = read_issue(str(payload.get("id", "")))
     title = " ".join(str(payload.get("title", "")).split())
@@ -424,10 +461,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             board["unplaced"] = unplaced(issues)
             board["live"] = True
             return self._json(200, board)
-        if path == "/api/issue":
+        if path in ("/api/issue", "/api/detail"):
             issue_id = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
+            reader = read_issue if path == "/api/issue" else issue_detail
             try:
-                return self._json(200, read_issue(issue_id))
+                return self._json(200, reader(issue_id))
             except (BdError, ValueError, IndexError, KeyError) as exc:
                 return self._json(400, {"error": str(exc) or "no such issue"})
         return self._send(404, b"not found", "text/plain")

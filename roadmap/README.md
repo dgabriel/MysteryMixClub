@@ -29,6 +29,14 @@ in a terminal for a duplicate or a mistake (`bd delete <id> --dry-run` first).
 | + New roadmap item | `bd create --type=epic` with the column's label |
 | Add bead (in a card's details) | makes that bead a child of the card, only if it has no parent yet |
 
+Two read-only helpers for a bead you don't recognise:
+
+- **Click any id** (cards, child lists, sidebar) to copy the full bead id,
+  ready to paste into a question for Claude or a `bd show`.
+- **info** on a card, or a title in the sidebar or a child list, opens a side
+  panel with the whole bead: description, design, acceptance criteria, notes
+  and every child. Children and the parent open in the same panel; Esc closes.
+
 Each card's progress bar counts its children in bd. After each change the
 server also rewrites the snapshot inside `roadmap.html`, so `git diff` shows
 what moved.

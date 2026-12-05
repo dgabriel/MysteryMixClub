@@ -2213,6 +2213,10 @@ export type ExchangeMix = {
   opened_at: string | null;
   created_at: string;
   tracks: ExchangeTrack[];
+  /** Plays the whole mix in order on YouTube, no account needed. Null when no
+   *  song has a saved video (MysteryMixClub-ucsmr6.8.1). */
+  youtube_playlist_url: string | null;
+  youtube_track_count: number;
 };
 
 export type ExchangeSendState = {

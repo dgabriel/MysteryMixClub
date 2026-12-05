@@ -8,6 +8,11 @@ import { MixCassette } from "../components/exchange/MixCassette";
 import { ExchangeTrackRow } from "../components/exchange/ExchangeTrackRow";
 import { ApiError, getExchangeMix, openExchangeMix, type ExchangeMix } from "../services/api";
 import { respondPath } from "../utils/exchange";
+import { PlaylistsSection } from "../components/playlists/PlaylistsSection";
+import { PlaylistRow } from "../components/playlists/PlaylistRow";
+import { ServiceMark } from "../components/playlists/ServiceMark";
+import { PlaylistLink } from "../components/playlists/PlaylistAction";
+import { MusicNoteIcon } from "../components/MusicNoteIcon";
 
 /**
  * One person-to-person mystery mix (MysteryMixClub-ucsmr6.5). Opening it as the
@@ -85,6 +90,26 @@ export function ExchangeMixRoute() {
               <p className="mt-4 border-l-2 border-ink-hairline pl-4 text-base leading-[1.72] text-ink">
                 {mix.note}
               </p>
+            ) : null}
+
+            {mix.youtube_playlist_url ? (
+              <PlaylistsSection>
+                <PlaylistRow
+                  service="youtube"
+                  mark={<ServiceMark service="youtube" />}
+                  status={
+                    mix.youtube_track_count >= mix.tracks.length
+                      ? `all ${mix.tracks.length} songs`
+                      : `${mix.youtube_track_count} of ${mix.tracks.length} songs`
+                  }
+                  action={
+                    <PlaylistLink href={mix.youtube_playlist_url} label="open playlist in youtube">
+                      <MusicNoteIcon />
+                      open playlist
+                    </PlaylistLink>
+                  }
+                />
+              </PlaylistsSection>
             ) : null}
 
             <Card className="mt-8">

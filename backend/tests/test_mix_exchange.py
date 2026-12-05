@@ -397,3 +397,27 @@ async def test_invite_preview_points_a_new_member_at_their_mix(client, db_sessio
     preview = await client.get(f"/api/v1/invites/{invite.token}")
     assert preview.status_code == 200
     assert preview.json()["mix_id"] == sent["id"]
+
+
+async def test_mix_carries_a_youtube_link_for_its_saved_videos(client, db_session):
+    ann = await _user(db_session, "ann@example.com", name="Ann")
+    bo = await _user(db_session, "bo@example.com", name="Bo")
+    mix = await _mix(db_session, ann, recipient=bo, thread=await _thread(db_session, ann, bo))
+    mix_id = mix.id
+    tracks = (
+        await db_session.scalars(
+            select(DirectMixTrack)
+            .where(DirectMixTrack.direct_mix_id == mix_id)
+            .order_by(DirectMixTrack.position)
+        )
+    ).all()
+    # The middle song has no video: the link plays the other two, in order.
+    tracks[0].youtube_video_id = "vid00000000"
+    tracks[2].youtube_video_id = "vid22222222"
+    await db_session.commit()
+
+    body = (await client.get(f"/api/v1/exchange/mixes/{mix_id}", headers=_auth(bo))).json()
+    assert body["youtube_playlist_url"] == (
+        "https://www.youtube.com/watch_videos?video_ids=vid00000000%2Cvid22222222"
+    )
+    assert body["youtube_track_count"] == 2

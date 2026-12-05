@@ -56,6 +56,7 @@ from app.services.email import EmailSender, get_email_sender
 from app.services.notifications import queue_mystery_mix_email
 from app.services.song_links import SongLinkAssembler, get_link_assembler
 from app.services.source_tracks import source_fields
+from app.services.youtube_playlist import build_watch_videos_url, normalize_video_ids
 from app.services.youtube_resolver import YouTubeResolver, get_youtube_resolver
 
 router = APIRouter(prefix="/exchange", tags=["exchange"])
@@ -143,6 +144,12 @@ class MixOut(WireModel):
     opened_at: datetime | None
     created_at: datetime
     tracks: list[TrackOut]
+    # One ad-hoc link that plays the whole mix in order on YouTube, no account
+    # needed (MysteryMixClub-ucsmr6.8.1, same builder as a club mix's playlist).
+    # None when no track has a saved video; the count lets the page say
+    # "N of M on youtube" when some are missing.
+    youtube_playlist_url: str | None
+    youtube_track_count: int
 
 
 class MixSummary(WireModel):
@@ -254,6 +261,7 @@ async def _mix_out(db: AsyncSession, mix: DirectMix, me: User) -> MixOut:
         )
     ).all()
     from_me = mix.sender_id == me.id
+    video_ids = normalize_video_ids([t.youtube_video_id for t in tracks if t.youtube_video_id])
     recipient = people.get(mix.recipient_id) if mix.recipient_id else None
     return MixOut(
         id=str(mix.id),
@@ -268,6 +276,8 @@ async def _mix_out(db: AsyncSession, mix: DirectMix, me: User) -> MixOut:
         opened_at=mix.opened_at,
         created_at=mix.created_at,
         tracks=[_track_out(t) for t in tracks],
+        youtube_playlist_url=build_watch_videos_url(video_ids),
+        youtube_track_count=len(video_ids),
     )
 
 

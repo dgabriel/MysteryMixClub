@@ -46,8 +46,10 @@ this decision.
 - No new data processor for screening; the privacy policy is unchanged by this
   decision.
 - The mix exchange leans on structural limits instead (two mixes a day, one per
-  recipient, open-before-reply, unsubscribe) and on enforcement tools still to
-  be decided (take-down, send suspension, an automatic report brake).
+  recipient, open-before-reply, unsubscribe). Enforcement for v1 is reporting
+  into the existing admin queue with the existing admin actions; no new
+  take-down, suspension or automatic-brake tools (agreed with the App Store
+  moderation work). The report UI is to be revisited (`MysteryMixClub-t6pq`).
 - New, never-before-seen abusive images are not detected automatically; v1 of
   the exchange avoids the question by shipping generated cassette covers only.
 

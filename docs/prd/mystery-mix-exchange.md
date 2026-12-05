@@ -137,16 +137,15 @@ What the exchange adds:
 - **Limits** (two a day, one per recipient, open-before-reply) slow abuse down
   by construction.
 
-Proposed, not yet decided:
+**Enforcement for v1: reporting only** (agreed 2026-12-05 with the separate App
+Store moderation work). Reports reach the existing admin queue and
+moderation-contact email, and the existing admin actions apply; no new
+take-down, suspension or automatic-brake tools ship with the exchange. The
+report UI will be revisited (`MysteryMixClub-t6pq`, Later).
 
-- **Enforcement between "mark reviewed" and "delete the account":** take down a
-  single mix, suspend an account's sending, and an automatic brake (sending
-  paused after reports from several different people until an admin reviews).
-  Apple expects reports on user content to be acted on promptly, so review is a
-  staffing commitment as well as a feature.
-- **A separate sending subdomain for mystery-mix email,** so spam complaints
-  from unsolicited mixes cannot hurt delivery of login magic links, which share
-  the current domain.
+A separate sending subdomain for mystery-mix email, to protect login-email
+delivery from spam complaints, is backlogged (`MysteryMixClub-pdnk`) until complaint rates call
+for it.
 
 ## 7. Data (sketch, for technical design)
 
@@ -202,6 +201,7 @@ muting/archiving a thread backlogged (`MysteryMixClub-9t35`).
 Also resolved: no AI screening; custom covers split into
 `MysteryMixClub-tqkx`, v1 ships the generated cassette only.
 
-- Enforcement tools: which of take-down, send suspension and an automatic
-  report brake ship with v1?
-- Separate sending subdomain for mystery-mix email: yes or no?
+Also resolved: enforcement is reporting only (report UI revisit `MysteryMixClub-t6pq`); the
+separate email subdomain is backlogged (`MysteryMixClub-pdnk`).
+
+No open questions remain for v1 scope.

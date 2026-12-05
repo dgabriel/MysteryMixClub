@@ -97,10 +97,20 @@ class TrackIn(WireModel):
 
 
 class SendMixRequest(WireModel):
-    recipient_email: EmailStr
+    # Exactly one: an address (a new person, or anyone by email), or a thread
+    # you are in (a reply), so the client never needs the other person's
+    # address, which the thread API deliberately does not expose.
+    recipient_email: EmailStr | None = None
+    thread_id: uuid.UUID | None = None
     theme: Theme
     note: MixNote | None = None
     tracks: list[TrackIn] = Field(min_length=rules.MIN_TRACKS, max_length=rules.MAX_TRACKS)
+
+    @model_validator(mode="after")
+    def _exactly_one_recipient(self) -> "SendMixRequest":
+        if (self.recipient_email is None) == (self.thread_id is None):
+            raise ValueError("provide exactly one of recipient_email or thread_id")
+        return self
 
 
 class Person(WireModel):
@@ -473,16 +483,31 @@ async def send_mix(
         for t in payload.tracks
     ]
 
+    if payload.thread_id is not None:
+        replying_in = await _load_thread_for(db, payload.thread_id, me)
+        other_id = (
+            replying_in.user_b_id if replying_in.user_a_id == me.id else replying_in.user_a_id
+        )
+        other = await db.get(User, other_id)
+        if other is None or other.deleted_at is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=rules.REASONS["unavailable"]
+            )
+        address = other.email
+    else:
+        assert payload.recipient_email is not None
+        address = payload.recipient_email
+
     # Serialize this sender's sends so two at once can't both pass the daily
     # limit check.
     await db.scalar(select(User.id).where(User.id == me.id).with_for_update())
     now = datetime.now(timezone.utc)
-    check = await rules.check_can_send(db, me, payload.recipient_email, settings, now)
+    check = await rules.check_can_send(db, me, address, settings, now)
     if not check.allowed:
         await db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=check.message)
 
-    email = rules.normalize_email(payload.recipient_email)
+    email = rules.normalize_email(address)
     recipient = check.recipient
     invite: Invite | None = None
     thread: MixThread | None = None

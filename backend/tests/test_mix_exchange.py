@@ -349,3 +349,51 @@ async def test_only_the_two_people_can_see_a_mix_or_thread(client, db_session):
     bo = await db_session.scalar(select(User).where(User.email == "bo@example.com"))
     as_bo = (await client.get(f"/api/v1/exchange/mixes/{mix['id']}", headers=_auth(bo))).json()
     assert as_bo["recipient_email"] is None
+
+
+async def test_reply_by_thread_without_knowing_their_address(client, db_session, email_spy):
+    ann = await _user(db_session, "ann@example.com", name="Ann")
+    bo = await _user(db_session, "bo@example.com", name="Bo")
+    eve = await _user(db_session, "eve@example.com", name="Eve")
+    first = (await _send(client, ann, "bo@example.com")).json()["mix"]
+    await client.post(f"/api/v1/exchange/mixes/{first['id']}/open", headers=_auth(bo))
+
+    reply = await client.post(
+        "/api/v1/exchange/mixes",
+        headers=_auth(bo),
+        json={"thread_id": first["thread_id"], "theme": "rainy sunday", "tracks": _tracks(3, "RE")},
+    )
+    assert reply.status_code == 201, reply.text
+    assert reply.json()["mix"]["thread_id"] == first["thread_id"]
+    assert email_spy.sends[-1][0] == "ann@example.com"
+
+    outsider = await client.post(
+        "/api/v1/exchange/mixes",
+        headers=_auth(eve),
+        json={"thread_id": first["thread_id"], "theme": "x", "tracks": _tracks()},
+    )
+    assert outsider.status_code == 404
+    both = await client.post(
+        "/api/v1/exchange/mixes",
+        headers=_auth(bo),
+        json={
+            "thread_id": first["thread_id"],
+            "recipient_email": "ann@example.com",
+            "theme": "x",
+            "tracks": _tracks(),
+        },
+    )
+    assert both.status_code == 422
+    neither = await client.post(
+        "/api/v1/exchange/mixes", headers=_auth(bo), json={"theme": "x", "tracks": _tracks()}
+    )
+    assert neither.status_code == 422
+
+
+async def test_invite_preview_points_a_new_member_at_their_mix(client, db_session):
+    ann = await _user(db_session, "ann@example.com", name="Ann")
+    sent = (await _send(client, ann, "new@example.com")).json()["mix"]
+    invite = await db_session.scalar(select(Invite).where(Invite.email == "new@example.com"))
+    preview = await client.get(f"/api/v1/invites/{invite.token}")
+    assert preview.status_code == 200
+    assert preview.json()["mix_id"] == sent["id"]

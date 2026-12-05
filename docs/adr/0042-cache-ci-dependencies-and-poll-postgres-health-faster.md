@@ -38,7 +38,7 @@ poll after Postgres was already ready. Every job still has to run on every PR
 
 ## Consequences
 
-Cache-hit runs, three samples each after all changes:
+Cache-hit runs, three samples each after all changes (see the correction below: as first shipped, a new PR's first run never hit):
 
 | Job | Before (PR #428) | After |
 | --- | --- | --- |
@@ -74,3 +74,21 @@ the caches.
 The repo adds a Python lockfile (then key the venv on it and drop the weekly
 roll), Node's major version changes in CI, or Backend creeps back above
 2 minutes.
+
+## Correction (2026-12-05, `MysteryMixClub-nfxr.2`)
+
+The timings above were measured on **re-runs** of one PR, which restore that
+PR's own caches. As first shipped, no other run could use them: `ci.yml` runs
+only on pull requests, GitHub scopes each cache to the ref that saved it
+(`refs/pull/N/merge`), and a run can restore only from its own ref, its base
+branch or the default branch (`main`), never from another PR. Nothing ever
+saved to `develop` or `main`, so **the first CI run of every new PR missed**
+and paid full installs (PR #430: Frontend 1 m 30 s, Flaught 1 m 44 s). Later
+pushes to the same PR did hit.
+
+Fix: `.github/workflows/warm-caches.yml` builds the same keys on push to
+`develop` and `main`, and weekly on `main` (scheduled runs use the default
+branch, whose caches every PR can read; Monday 00:30 UTC follows the ISO-week
+roll of the virtualenv key). On a hit it installs and saves nothing. It runs
+only on trusted branches, so the cache-trust reasoning above is unchanged.
+First-run verification on a fresh PR is recorded below once measured.

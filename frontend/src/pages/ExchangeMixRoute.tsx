@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router";
 import { PaperSurface } from "../components/PaperSurface";
 import { ConcentricRings } from "../components/ConcentricRings";
@@ -13,6 +13,10 @@ import { PlaylistRow } from "../components/playlists/PlaylistRow";
 import { ServiceMark } from "../components/playlists/ServiceMark";
 import { PlaylistLink } from "../components/playlists/PlaylistAction";
 import { MusicNoteIcon } from "../components/MusicNoteIcon";
+
+// How often to re-check while the Spotify playlist is being built: the same
+// plain polling as a club mix's Spotify row (ADR 0006).
+const SPOTIFY_POLL_MS = 7000;
 
 /**
  * One person-to-person mystery mix (MysteryMixClub-ucsmr6.5). Opening it as the
@@ -43,6 +47,19 @@ export function ExchangeMixRoute() {
       }
     })();
   }, [id]);
+
+  // While the worker builds the Spotify playlist, re-read the mix until it's
+  // ready, so the link appears without a refresh.
+  const spotifyBuilding = mix?.spotify_status === "building";
+  useEffect(() => {
+    if (!id || !spotifyBuilding) return;
+    const timer = setTimeout(() => {
+      getExchangeMix(id)
+        .then(setMix)
+        .catch(() => {});
+    }, SPOTIFY_POLL_MS);
+    return () => clearTimeout(timer);
+  }, [id, spotifyBuilding, mix]);
 
   return (
     <PaperSurface nested>
@@ -92,23 +109,42 @@ export function ExchangeMixRoute() {
               </p>
             ) : null}
 
-            {mix.youtube_playlist_url ? (
+            {mix.youtube_playlist_url || mix.spotify_status ? (
               <PlaylistsSection>
-                <PlaylistRow
-                  service="youtube"
-                  mark={<ServiceMark service="youtube" />}
-                  status={
-                    mix.youtube_track_count >= mix.tracks.length
-                      ? `all ${mix.tracks.length} songs`
-                      : `${mix.youtube_track_count} of ${mix.tracks.length} songs`
-                  }
-                  action={
-                    <PlaylistLink href={mix.youtube_playlist_url} label="open playlist in youtube">
-                      <MusicNoteIcon />
-                      open playlist
-                    </PlaylistLink>
-                  }
-                />
+                {mix.youtube_playlist_url ? (
+                  <PlaylistRow
+                    service="youtube"
+                    mark={<ServiceMark service="youtube" />}
+                    status={songCount(mix.youtube_track_count, mix.tracks.length)}
+                    action={
+                      <PlaylistLink
+                        href={mix.youtube_playlist_url}
+                        label="open playlist in youtube"
+                      >
+                        <MusicNoteIcon />
+                        open playlist
+                      </PlaylistLink>
+                    }
+                  />
+                ) : null}
+                {mix.spotify_status ? (
+                  <PlaylistRow
+                    service="spotify"
+                    mark={<ServiceMark service="spotify" />}
+                    status={spotifyStatus(mix)}
+                    action={
+                      mix.spotify_playlist_url ? (
+                        <PlaylistLink
+                          href={mix.spotify_playlist_url}
+                          label="open playlist in spotify"
+                        >
+                          <MusicNoteIcon />
+                          open playlist
+                        </PlaylistLink>
+                      ) : null
+                    }
+                  />
+                ) : null}
               </PlaylistsSection>
             ) : null}
 
@@ -137,4 +173,16 @@ export function ExchangeMixRoute() {
       </main>
     </PaperSurface>
   );
+}
+
+/** "all 3 songs" / "2 of 3 songs", worded like every other playlist row. */
+function songCount(matched: number, total: number): string {
+  return matched >= total ? `all ${total} songs` : `${matched} of ${total} songs`;
+}
+
+/** A failed build reads like the club row's quiet "not built yet": it is
+ *  retried later, and there is nothing the listener can do about it. */
+function spotifyStatus(mix: ExchangeMix): ReactNode {
+  if (mix.spotify_status === "ready") return songCount(mix.spotify_track_count, mix.tracks.length);
+  return mix.spotify_status === "building" ? "building…" : "not built yet";
 }

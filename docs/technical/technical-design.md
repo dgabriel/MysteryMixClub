@@ -660,6 +660,10 @@ POST   /exchange/mixes              Send: { recipient_email, theme, note?, track
 GET    /exchange/mixes/:id          One mix, for its sender or recipient only (404 otherwise)
                                      Carries youtube_playlist_url (+ youtube_track_count): a
                                      watch_videos link built from the saved video ids, no account
+                                     and spotify_status/_playlist_url/_track_count: an UNLISTED
+                                     playlist on the shared account, named by theme only, built by
+                                     the playlist worker (queued on send; queued on open for older
+                                     mixes; a failure is re-queued on open after an hour)
 POST   /exchange/mixes/:id/open     Recipient opened it ("seen"); idempotent
 GET    /exchange/unsubscribe?token= One-click opt-out for an address (unauthenticated, always on)
 ```

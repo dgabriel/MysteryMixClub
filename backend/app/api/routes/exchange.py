@@ -18,8 +18,8 @@ from __future__ import annotations
 import html
 import secrets
 import uuid
-from datetime import datetime, timezone
-from typing import Annotated, Any
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from fastapi.responses import HTMLResponse
@@ -47,7 +47,14 @@ from app.auth.deps import get_current_user
 from app.auth.jwt import decode_mix_unsubscribe_token
 from app.config import Settings, get_settings
 from app.db.session import get_db
-from app.models.exchange import DirectMix, DirectMixTrack, MixEmailUnsubscribe, MixThread
+from app.models.exchange import (
+    DirectMix,
+    DirectMixTrack,
+    MixEmailUnsubscribe,
+    MixThread,
+    SpotifyDirectMixPlaylist,
+)
+from app.models.playlist_job import PlaylistJob
 from app.models.invite import Invite
 from app.models.user import User
 from app.services import exchange as rules
@@ -56,6 +63,8 @@ from app.services.email import EmailSender, get_email_sender
 from app.services.notifications import queue_mystery_mix_email
 from app.services.song_links import SongLinkAssembler, get_link_assembler
 from app.services.source_tracks import source_fields
+from app.services.playlist_jobs import enqueue_direct_mix_playlist_job
+from app.services.spotify_playlist_generation import playlist_account_user_id
 from app.services.youtube_playlist import build_watch_videos_url, normalize_video_ids
 from app.services.youtube_resolver import YouTubeResolver, get_youtube_resolver
 
@@ -150,6 +159,14 @@ class MixOut(WireModel):
     # "N of M on youtube" when some are missing.
     youtube_playlist_url: str | None
     youtube_track_count: int
+    # The unlisted Spotify playlist on the shared account
+    # (MysteryMixClub-ucsmr6.8.2). Status is "building" while the worker has
+    # it, "ready" with a url, "failed" if the last try broke, or None when
+    # there's nothing to show (no shared account here, or Spotify carries none
+    # of the songs).
+    spotify_status: Literal["building", "ready", "failed"] | None
+    spotify_playlist_url: str | None
+    spotify_track_count: int
 
 
 class MixSummary(WireModel):
@@ -251,6 +268,50 @@ async def _users(db: AsyncSession, ids: set[uuid.UUID]) -> dict[uuid.UUID, User]
     return {u.id: u for u in rows}
 
 
+# A failed Spotify build is retried when the mix is next opened, but no sooner
+# than this, so a lasting outage can't turn every page load into a new job.
+_SPOTIFY_RETRY_AFTER = timedelta(hours=1)
+
+
+async def _latest_spotify_job(db: AsyncSession, mix_id: uuid.UUID) -> PlaylistJob | None:
+    return await db.scalar(
+        select(PlaylistJob)
+        .where(PlaylistJob.direct_mix_id == mix_id, PlaylistJob.provider == "spotify")
+        .order_by(PlaylistJob.created_at.desc())
+        .limit(1)
+    )
+
+
+async def _ensure_spotify_job(db: AsyncSession, mix_id: uuid.UUID, settings: Settings) -> None:
+    """Queue the mix's Spotify playlist when it has none and nothing is in
+    flight: covers mixes sent before playlists existed, and retries a failure
+    once it is old enough. Caller commits."""
+    if playlist_account_user_id(settings) is None:
+        return
+    if await db.get(SpotifyDirectMixPlaylist, mix_id) is not None:
+        return
+    job = await _latest_spotify_job(db, mix_id)
+    stale_failure = (
+        job is not None
+        and job.status == "failed"
+        and (job.finished_at or job.created_at) < datetime.now(timezone.utc) - _SPOTIFY_RETRY_AFTER
+    )
+    if job is None or stale_failure:
+        await enqueue_direct_mix_playlist_job(db, mix_id)
+
+
+async def _spotify_state(
+    db: AsyncSession, mix_id: uuid.UUID
+) -> tuple[Literal["building", "ready", "failed"] | None, str | None, int]:
+    row = await db.get(SpotifyDirectMixPlaylist, mix_id)
+    if row is not None:
+        return "ready", f"https://open.spotify.com/playlist/{row.playlist_id}", row.track_count
+    job = await _latest_spotify_job(db, mix_id)
+    if job is None or job.status == "complete":
+        return None, None, 0
+    return ("failed" if job.status == "failed" else "building"), None, 0
+
+
 async def _mix_out(db: AsyncSession, mix: DirectMix, me: User) -> MixOut:
     people = await _users(db, {mix.sender_id} | ({mix.recipient_id} if mix.recipient_id else set()))
     tracks = (
@@ -263,6 +324,7 @@ async def _mix_out(db: AsyncSession, mix: DirectMix, me: User) -> MixOut:
     from_me = mix.sender_id == me.id
     video_ids = normalize_video_ids([t.youtube_video_id for t in tracks if t.youtube_video_id])
     recipient = people.get(mix.recipient_id) if mix.recipient_id else None
+    spotify_status, spotify_url, spotify_count = await _spotify_state(db, mix.id)
     return MixOut(
         id=str(mix.id),
         thread_id=str(mix.thread_id) if mix.thread_id else None,
@@ -278,6 +340,9 @@ async def _mix_out(db: AsyncSession, mix: DirectMix, me: User) -> MixOut:
         tracks=[_track_out(t) for t in tracks],
         youtube_playlist_url=build_watch_videos_url(video_ids),
         youtube_track_count=len(video_ids),
+        spotify_status=spotify_status,
+        spotify_playlist_url=spotify_url,
+        spotify_track_count=spotify_count,
     )
 
 
@@ -568,6 +633,10 @@ async def send_mix(
                 note=t.note or None,
             )
         )
+    # Build the Spotify playlist in the background so it's ready by the time
+    # they open it (MysteryMixClub-ucsmr6.8.2); committed with the mix.
+    if playlist_account_user_id(settings) is not None:
+        await enqueue_direct_mix_playlist_job(db, mix.id)
     await db.commit()
     await db.refresh(mix)
 
@@ -594,9 +663,13 @@ async def get_mix(
     mix_id: uuid.UUID,
     me: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> MixOut:
     await rules.claim_pending_mixes(db, me)
-    return await _mix_out(db, await _load_mix_for(db, mix_id, me), me)
+    mix = await _load_mix_for(db, mix_id, me)
+    await _ensure_spotify_job(db, mix.id, settings)
+    await db.commit()
+    return await _mix_out(db, mix, me)
 
 
 @router.post("/mixes/{mix_id}/open", response_model=MixOut, dependencies=[Depends(require_enabled)])

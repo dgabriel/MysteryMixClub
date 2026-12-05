@@ -25,6 +25,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [userId, setUserId] = useState<string | null>(null);
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
   const [preferredService, setPreferredService] = useState<string | null>(null);
+  const [mixExchangeEnabled, setMixExchangeEnabled] = useState(false);
   const [tosAccepted, setTosAccepted] = useState(false);
   const [profileStatus, setProfileStatus] = useState<ProfileStatus>("idle");
   const didInit = useRef(false);
@@ -60,6 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUserId(null);
     setIsPlatformAdmin(false);
     setPreferredService(null);
+    setMixExchangeEnabled(false);
     setTosAccepted(false);
     setProfileStatus("idle");
   }, []);
@@ -128,6 +130,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUserId(profile.id);
         setIsPlatformAdmin(profile.is_platform_admin);
         setPreferredService(profile.preferred_service);
+        setMixExchangeEnabled(profile.mix_exchange_enabled === true);
         setTosAccepted(profile.tos_accepted);
         setProfileStatus("ready");
       } catch {
@@ -220,6 +223,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       userId,
       isPlatformAdmin,
       preferredService,
+      mixExchangeEnabled,
       tosAccepted,
       profileStatus,
       needsOnboarding,
@@ -238,6 +242,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       userId,
       isPlatformAdmin,
       preferredService,
+      mixExchangeEnabled,
       tosAccepted,
       profileStatus,
       needsOnboarding,

@@ -56,6 +56,9 @@ export type AuthContextValue = {
   applyTosAccepted: () => void;
   /** User's preferred streaming service from their profile; null if unset. */
   preferredService: string | null;
+  /** Server feature flag for person-to-person mystery mixes
+   *  (MysteryMixClub-ucsmr6); false until the profile loads. */
+  mixExchangeEnabled: boolean;
 };
 
 export const AuthContext = createContext<AuthContextValue | null>(null);

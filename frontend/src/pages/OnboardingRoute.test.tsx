@@ -71,6 +71,7 @@ function setAuth(
     needsOnboarding: overrides.needsOnboarding ?? false,
     applyDisplayName,
     preferredService: null,
+    mixExchangeEnabled: false,
     tosAccepted: overrides.tosAccepted ?? true,
     applyTosAccepted,
   });

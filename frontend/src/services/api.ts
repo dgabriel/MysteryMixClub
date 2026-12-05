@@ -98,6 +98,9 @@ async function nativeRefreshHeaders(): Promise<Record<string, string>> {
  *  sentinel. */
 export type UserProfile = {
   id: string;
+  /** Person-to-person mystery mixes feature flag (MysteryMixClub-ucsmr6).
+   *  Optional so older fixtures and servers read as off. */
+  mix_exchange_enabled?: boolean;
   display_name: string;
   email: string;
   preferred_service: string | null;
@@ -764,6 +767,9 @@ export type InvitePreview = {
    *  most relevant on an otherwise-expired link (MYS-181). Always false for
    *  a platform invite. */
   already_member: boolean;
+  /** Set when a club-less invite travels with a person-to-person mystery mix
+   *  (MysteryMixClub-ucsmr6): once signed in, open that mix instead of home. */
+  mix_id?: string | null;
 };
 
 /** Create a new club. Returns the created Club on 201. Only the provided
@@ -2173,3 +2179,147 @@ export async function adminMarkReportReviewed(reportId: string): Promise<AdminRe
 }
 
 export { ApiError };
+
+// --------------------------------------------------------------------------- //
+// Person-to-person mystery mixes (MysteryMixClub-ucsmr6). Behind the
+// MIX_EXCHANGE_ENABLED server flag; the client reads it from /users/me.
+// --------------------------------------------------------------------------- //
+
+export type ExchangePerson = { id: string; display_name: string };
+
+export type ExchangeTrack = {
+  position: number;
+  isrc: string | null;
+  source: "youtube" | "bandcamp" | null;
+  source_url: string | null;
+  title: string;
+  artist: string;
+  album: string | null;
+  album_art_url: string | null;
+  platform_links: Partial<Record<PlatformKey, string>>;
+  note: string | null;
+};
+
+export type ExchangeMix = {
+  id: string;
+  thread_id: string | null;
+  theme: string;
+  note: string | null;
+  sender: ExchangePerson;
+  recipient: ExchangePerson | null;
+  /** Only ever returned to the sender: the address they typed. */
+  recipient_email: string | null;
+  from_me: boolean;
+  opened_at: string | null;
+  created_at: string;
+  tracks: ExchangeTrack[];
+};
+
+export type ExchangeSendState = {
+  can_send: boolean;
+  reason: string | null;
+  message: string | null;
+};
+
+export type ExchangeThreadSummary = {
+  id: string;
+  other: ExchangePerson;
+  last_activity_at: string;
+  latest_theme: string | null;
+  unopened_count: number;
+  send: ExchangeSendState;
+};
+
+export type ExchangePendingInvite = {
+  mix_id: string;
+  recipient_email: string;
+  theme: string;
+  created_at: string;
+};
+
+export type ExchangeInbox = { threads: ExchangeThreadSummary[]; pending: ExchangePendingInvite[] };
+
+export type ExchangeMixSummary = {
+  id: string;
+  theme: string;
+  note: string | null;
+  from_me: boolean;
+  opened_at: string | null;
+  created_at: string;
+  track_count: number;
+};
+
+export type ExchangeSharedSong = {
+  mix_id: string;
+  mix_theme: string;
+  from_me: boolean;
+  sent_at: string;
+  track: ExchangeTrack;
+};
+
+export type ExchangeThread = {
+  id: string;
+  other: ExchangePerson;
+  mixes: ExchangeMixSummary[];
+  shared_songs: ExchangeSharedSong[];
+  send: ExchangeSendState;
+};
+
+export type ExchangeCanSend = ExchangeSendState & {
+  is_member: boolean;
+  display_name: string | null;
+};
+
+/** A song in a mix being composed: a resolved song plus its optional note. */
+export type ExchangeTrackInput = Omit<SubmissionInput, "participation_mode">;
+
+/** Exactly one recipient: an address (anyone), or a thread you are in (a
+ *  reply; the thread API never exposes the other person's address). */
+export type SendMixInput = {
+  recipient_email?: string;
+  thread_id?: string;
+  theme: string;
+  note?: string | null;
+  tracks: ExchangeTrackInput[];
+};
+
+async function exchangeJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await authenticatedRequest(`/api/v1/exchange${path}`, init);
+  if (!res.ok) {
+    throw new ApiError(res.status, await readErrorMessage(res));
+  }
+  return (await res.json()) as T;
+}
+
+export function getExchangeInbox(): Promise<ExchangeInbox> {
+  return exchangeJson<ExchangeInbox>("/threads");
+}
+
+export function getExchangeThread(threadId: string): Promise<ExchangeThread> {
+  return exchangeJson<ExchangeThread>(`/threads/${threadId}`);
+}
+
+export function getExchangeMix(mixId: string): Promise<ExchangeMix> {
+  return exchangeJson<ExchangeMix>(`/mixes/${mixId}`);
+}
+
+/** Mark a received mix as opened ("seen"). Idempotent; no-op for the sender. */
+export function openExchangeMix(mixId: string): Promise<ExchangeMix> {
+  return exchangeJson<ExchangeMix>(`/mixes/${mixId}/open`, { method: "POST" });
+}
+
+export function checkCanSendMix(email: string): Promise<ExchangeCanSend> {
+  return exchangeJson<ExchangeCanSend>(`/can-send?email=${encodeURIComponent(email)}`);
+}
+
+/** Send a mix. A rule that says no comes back as a 409 ApiError whose message
+ *  is ready to show. */
+export function sendExchangeMix(
+  input: SendMixInput,
+): Promise<{ mix: ExchangeMix; invited: boolean }> {
+  return exchangeJson<{ mix: ExchangeMix; invited: boolean }>("/mixes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}

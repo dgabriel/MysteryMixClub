@@ -156,6 +156,9 @@ type SongSearchCardProps = {
   /** User's preferred streaming service — seeds the link-tab service selector.
    *  Falls back to Spotify when absent or unrecognised (MYS-164). */
   preferredService?: string | null;
+  /** Label for the resolved card's submit button; defaults to the club
+   *  submission wording. */
+  submitLabel?: string;
 };
 
 export function SongSearchCard({
@@ -167,6 +170,7 @@ export function SongSearchCard({
   noteText,
   onNoteChange,
   preferredService,
+  submitLabel = "submit this song",
 }: SongSearchCardProps = {}) {
   const [mode, setMode] = useState<Mode>("search");
 
@@ -337,6 +341,7 @@ export function SongSearchCard({
           submitting={submitting}
           noteText={noteText}
           onNoteChange={onNoteChange}
+          submitLabel={submitLabel}
         />
       ) : (
         <>
@@ -554,6 +559,7 @@ function ResultView({
   submitting,
   noteText,
   onNoteChange,
+  submitLabel = "submit this song",
 }: {
   song: ResolvedSong;
   onReset: () => void;
@@ -561,6 +567,7 @@ function ResultView({
   submitting?: boolean;
   noteText?: string;
   onNoteChange?: (text: string) => void;
+  submitLabel?: string;
 }) {
   const available = PLATFORMS.filter((p) => {
     if (!song.platforms[p.key]) return false;
@@ -654,7 +661,7 @@ function ResultView({
       <div className="mt-6 flex items-center gap-6">
         {onSubmit ? (
           <Button type="button" onClick={() => onSubmit(song)} disabled={submitting}>
-            {submitting ? "submitting…" : "submit this song"}
+            {submitting ? "submitting…" : submitLabel}
           </Button>
         ) : null}
         <Button variant="link" type="button" onClick={onReset} disabled={submitting}>

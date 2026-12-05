@@ -1,0 +1,76 @@
+# ADR 0042: Cache CI dependencies and poll the test Postgres's health faster
+
+**Status:** Accepted
+**Date:** 2026-12-05
+
+## Context
+
+`MysteryMixClub-nfxr.1` (epic `MysteryMixClub-nfxr`). After ADR 0041 made the
+backend suite parallel, CI wall time was about 2.5 minutes, set by the slowest
+of three parallel jobs (one run, PR #428):
+
+| Job | Time | Biggest steps |
+| --- | --- | --- |
+| Backend | 145 s | pytest 82 s, start containers 20 s, `pip install` 17 s |
+| Frontend | 104 s | `npm ci` 54 s, tests 28 s |
+| Flaught | 101 s | `npm ci` 56 s, `pip install` 10 s |
+
+Most of Frontend and Flaught was installing the same `node_modules`, and the
+backend's container start included up to 10 s of waiting for the next health
+poll after Postgres was already ready. Every job still has to run on every PR
+(the owner's standing decision: no path-based job skipping).
+
+## Decision
+
+1. **`node_modules` cache** (Frontend and Flaught share one key): restored with
+   `actions/cache`, keyed by the exact `frontend/package-lock.json` hash and
+   Node major version. On a hit `npm ci` is skipped; a hit is the tree `npm ci`
+   produced for that exact lockfile.
+2. **Backend virtualenv cache**: `backend/.venv` keyed by the exact Python
+   version, the `pyproject.toml` hash and the ISO week. `pyproject.toml` pins
+   ranges, not a lockfile, so the weekly roll bounds how stale a cached
+   resolution can get (new releases, security fixes included, arrive within a
+   week); any pyproject or Python change rebuilds immediately. `setup-python`'s
+   pip download cache stays for misses.
+3. **Postgres health polling every 2 s** (retries raised to keep the same ~50 s
+   ceiling) instead of every 10 s.
+4. **pytest stays `-n auto`** (4 workers on the standard runner).
+
+## Consequences
+
+Cache-hit runs, three samples each after all changes:
+
+| Job | Before (PR #428) | After |
+| --- | --- | --- |
+| Backend | 145 s | 99-118 s |
+| Frontend | 104 s | 39-61 s |
+| Flaught | 101 s | 45-64 s |
+| Start containers | 20 s | 8-10 s |
+
+CI wall time is now set by Backend at roughly 1 m 40 s to 2 m (it was 4.1 min
+median before ADR 0041). A cache-miss run (first run after a lockfile,
+pyproject or weekly change) costs about what CI cost before plus ~5 s to save
+the caches.
+
+- **Worker count tuning was inconclusive.** `-n 8 --dist worksteal` took
+  62-93 s for pytest; `-n auto` took 56-84 s across six runs of identical code.
+  The spread between runs of the same configuration is larger than any
+  difference between configurations, so the simpler setting stays. Re-test only
+  with many more samples or a different runner size.
+- **Cache trust:** the Flaught job holds secrets and now runs code restored
+  from cache. GitHub scopes cache writes to the ref that made them: a PR can
+  write only to its own branch's scope, and restores read the PR's scope then
+  the base branch's. Keys are content hashes of lockfiles, so a PR cannot
+  substitute a different tree for another branch's key. Same-repo PRs are
+  already trusted with the code that job runs; fork PRs get no secrets.
+- A corrupted or bad cache is fixed by changing the key (or deleting the cache
+  in the Actions UI); the next run rebuilds.
+- Remaining backend time is mostly pytest itself plus fixed overhead
+  (container start, checkout, mypy). Next candidates, if wanted: a larger
+  runner, or a session-scoped event loop with pooled connections (ADR 0041).
+
+## Revisit if
+
+The repo adds a Python lockfile (then key the venv on it and drop the weekly
+roll), Node's major version changes in CI, or Backend creeps back above
+2 minutes.

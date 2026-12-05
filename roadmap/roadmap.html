@@ -240,9 +240,11 @@
   const SECTIONS = [["description", "Description"], ["design", "Design"], ["acceptance_criteria", "Acceptance criteria"], ["notes", "Notes"], ["close_reason", "Close reason"]];
   const fmtDate = (s) => (s ? new Date(s).toLocaleDateString() : null);
 
+  let panelRequest = 0;
   async function openPanel(id) {
     if (!live) return;
     const panel = $("#panel");
+    const mine = ++panelRequest; // a slower earlier click must not overwrite a newer one
     let d;
     document.documentElement.style.cursor = "progress"; // bd takes a moment
     try {
@@ -253,8 +255,9 @@
       toast(err.message, true);
       return;
     } finally {
-      document.documentElement.style.cursor = "";
+      if (mine === panelRequest) document.documentElement.style.cursor = "";
     }
+    if (mine !== panelRequest) return;
     const meta = el("div", { class: "meta" },
       d.issue_type ? el("span", { class: "tag", text: d.issue_type }) : null,
       d.priority !== undefined ? prioTag(d.priority) : null,

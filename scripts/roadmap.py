@@ -24,6 +24,8 @@ then re-syncs the snapshot. Allowed writes, and only these:
   create    bd create a new epic already labeled for a column
   link      make an existing parentless issue a child of a card
   edit      bd update --title / --description
+  close     bd close --reason (open children are left open)
+  reopen    bd reopen, the undo for close
 Every bd call is an argv list (no shell). Requests must come from the page's
 own origin (Host/Origin checked) so another site can't drive bd from a browser.
 """
@@ -343,12 +345,34 @@ def do_edit(payload: dict) -> None:
         bd("update", current["id"], *args)
 
 
+def do_close(payload: dict) -> None:
+    issue = _issue(load_issues(), str(payload.get("id", "")))
+    reason = " ".join(str(payload.get("reason", "")).split())
+    if issue.get("status") == "closed":
+        raise BdError(f"{issue['id']} is already closed")
+    if not 3 <= len(reason) <= 500:
+        raise BdError("give a reason of 3-500 characters")
+    # Open children stay open on purpose: closing a theme doesn't mean its
+    # leftover tickets are done, and the page says so before it asks.
+    bd("close", issue["id"], f"--reason={reason}")
+
+
+def do_reopen(payload: dict) -> None:
+    """The undo for close, offered on the Shipped list."""
+    issue = _issue(load_issues(), str(payload.get("id", "")))
+    if issue.get("status") != "closed":
+        raise BdError(f"{issue['id']} is not closed")
+    bd("reopen", issue["id"])
+
+
 WRITES = {
     "move": do_move,
     "priority": do_priority,
     "create": do_create,
     "link": do_link,
     "edit": do_edit,
+    "close": do_close,
+    "reopen": do_reopen,
 }
 
 

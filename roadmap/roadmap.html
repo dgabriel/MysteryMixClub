@@ -271,6 +271,8 @@
       meta.append(el("span", { class: "actions" },
         el("button", { class: "btn quiet", type: "button", text: "Edit", "aria-label": `Edit ${card.id}`,
           onclick: () => editCard(node, card) }),
+        el("button", { class: "btn quiet", type: "button", text: "Close", "aria-label": `Close ${card.id}`,
+          onclick: () => closeCard(node, card) }),
         el("button", { class: "btn quiet", type: "button", text: "Remove", "aria-label": `Remove ${card.id} from the roadmap`,
           onclick: () => move(card.id, null) })));
     }
@@ -354,6 +356,30 @@
     title.focus();
   }
 
+  function closeCard(node, card) {
+    node.draggable = false;
+    const reason = el("textarea", { rows: 3, required: true, minlength: 3, maxlength: 500,
+      placeholder: "Why it's closing: shipped, dropped, superseded by…", "aria-label": "Reason for closing" });
+    const open = (card.children_open || []).length;
+    const form = el("form", { class: "edit-form" },
+      el("span", { class: "mono", text: `Close ${card.id}` }),
+      el("div", { class: "title", text: card.title }),
+      reason,
+      open ? el("p", { class: "summary-text", text:
+        `${open} open ${open === 1 ? "bead stays" : "beads stay"} open under it. Close or re-home ${open === 1 ? "it" : "them"} in bd if ${open === 1 ? "it's" : "they're"} done too.` }) : null,
+      el("div", { class: "row" },
+        el("button", { class: "btn primary", type: "submit", text: "Close bead" }),
+        el("button", { class: "btn quiet", type: "button", text: "Cancel", onclick: () => render() })));
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      api("close", { id: card.id, reason: reason.value })
+        .then(() => toast(`${card.id} closed · it's under Shipped`), () => {});
+    });
+    form.addEventListener("keydown", (e) => { if (e.key === "Escape") render(); });
+    node.replaceChildren(form);
+    reason.focus();
+  }
+
   function addForm(column) {
     const wrap = el("div");
     const open = el("button", { class: "btn quiet", type: "button", text: "+ New roadmap item" });
@@ -397,7 +423,9 @@
     $("#shipped-wrap").hidden = !shipped.length;
     $("#shipped").replaceChildren(...shipped.map((c) =>
       el("li", {}, el("span", { class: "check", text: "✓" }), el("span", { class: "mono", text: c.id }),
-        el("span", { class: "grow", text: c.title }))));
+        el("span", { class: "grow", text: c.title }),
+        live ? el("button", { class: "btn quiet", type: "button", text: "Reopen", "aria-label": `Reopen ${c.id}`,
+          onclick: () => api("reopen", { id: c.id }).then(() => toast(`${c.id} reopened in ${COLUMN_NAMES[c.column]}`), () => {}) }) : null)));
 
     $("#unplaced-wrap").hidden = !live;
     if (live) renderUnplaced();

@@ -127,7 +127,9 @@ jobs:
           alembic upgrade head
 
       - name: Pytest (with coverage)
-        run: pytest --cov=app --cov-report=term-missing --cov-report=xml
+        # -n auto: one worker per runner CPU, each on its own test database
+        # (ADR 0041). Coverage is combined across workers by pytest-cov.
+        run: pytest -n auto --cov=app --cov-report=term-missing --cov-report=xml
 
       - name: Upload coverage artifact
         if: always()

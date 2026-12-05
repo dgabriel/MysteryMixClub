@@ -75,6 +75,7 @@ else
   fi
   if [ "$has_be" -eq 1 ]; then
     ( cd backend && mypy app )
-    ( cd backend && python -m pytest -q )
+    # -n auto: parallel workers, one test database each (ADR 0041)
+    ( cd backend && python -m pytest -q -n auto )
   fi
 fi

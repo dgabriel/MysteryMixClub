@@ -658,6 +658,8 @@ GET    /exchange/can-send?email=    Would a mix to this address be allowed? (rea
 POST   /exchange/mixes              Send: { recipient_email, theme, note?, tracks[3..10] } -> 201;
                                     409 with a user-facing reason when a rule says no
 GET    /exchange/mixes/:id          One mix, for its sender or recipient only (404 otherwise)
+                                     Carries youtube_playlist_url (+ youtube_track_count): a
+                                     watch_videos link built from the saved video ids, no account
 POST   /exchange/mixes/:id/open     Recipient opened it ("seen"); idempotent
 GET    /exchange/unsubscribe?token= One-click opt-out for an address (unauthenticated, always on)
 ```

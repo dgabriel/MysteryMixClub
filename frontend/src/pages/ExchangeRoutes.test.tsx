@@ -65,6 +65,8 @@ function mix(overrides: Partial<ExchangeMix> = {}): ExchangeMix {
         note: "this one first",
       },
     ],
+    youtube_playlist_url: "https://www.youtube.com/watch_videos?video_ids=v1",
+    youtube_track_count: 1,
     ...overrides,
   };
 }
@@ -139,6 +141,11 @@ describe("ExchangeMixRoute", () => {
       "https://open.spotify.com/track/1",
     );
     expect(screen.getByRole("button", { name: "send one back" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /open playlist in youtube/ })).toHaveAttribute(
+      "href",
+      "https://www.youtube.com/watch_videos?video_ids=v1",
+    );
+    expect(screen.getByText("all 1 songs")).toBeInTheDocument();
   });
 
   it("does not mark your own sent mix as opened", async () => {

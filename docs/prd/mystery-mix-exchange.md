@@ -26,7 +26,8 @@ person-to-person way to trade music.
 | --- | --- |
 | Recipients | One recipient per mix. |
 | Theme | Every mix has a theme/title. A response may reuse the theme it answers or set its own. |
-| Cover art | A sender can add custom cover art to a mix (details in §5). |
+| Cover art | Optional custom cover art. Without one, the mix gets a generated SVG cassette tape (never album art). Covers go onto Spotify playlists by default (details in §5). |
+| Size | 3 to 10 songs per mix. |
 | Thread | One ongoing thread per pair of people, holding every mix in both directions. |
 | Shared songs | Each thread keeps a list of every song exchanged, filterable by who sent it and searchable. |
 | Sender identity | Always shown. Email subject: "X sent you a mystery mix!" The app shows the sender too. No anonymous sending. |
@@ -34,8 +35,8 @@ person-to-person way to trade music.
 | Accounts | Required to open a mix. |
 | Non-member invites | Email-locked invite that never expires until used, skips the waitlist, and counts against the user cap. |
 | "Seen" | Opening the mix in the app. Listening happens on the streaming service and is not tracked. |
-| Turn-taking | You can send a new mix or a response to someone only after you have opened their latest mix to you. Two mixes in a row to someone is allowed if they are already a member. A non-member gets one mix (their invite) and nothing more until they join. |
-| Limits | Two mixes per sender per day in total, and at most one per recipient per day. |
+| Turn-taking | You can send a new mix or a response to someone only after you have opened their latest mix to you. Two mixes in a row to someone is allowed if they are already a member. A non-member can hold one unused invite mix from each sender: different members may each send to the same address, but one sender cannot send a second until the first is used. |
+| Limits | Two mixes per sender per day in total, and at most one per recipient per day. Days are UTC. |
 | Abuse controls | Unsubscribe link in every mystery-mix email; block and report in the app. |
 
 ## 3. User journeys
@@ -68,8 +69,8 @@ email, with no account needed.
 ## 4. Rules in detail
 
 1. **Sending is allowed** when all of these hold:
-   - the sender has sent fewer than 2 mixes today (UTC day, in v1), and none to
-     this recipient today;
+   - the sender has sent fewer than 2 mixes today (UTC day), and none to this
+     recipient today;
    - the sender has opened the recipient's latest mix to them, if any;
    - the recipient is a member, or this sender has no unredeemed invite mix to
      this address;
@@ -89,7 +90,9 @@ email, with no account needed.
 ## 5. Custom cover art
 
 A sender can attach an image as the mix's cover. It shows on the mix, in the
-inbox and thread, and in the email.
+inbox and thread, and in the email. Without one, the mix shows a generated SVG
+cassette tape (for example with the theme written on its label); album art is
+never used as a default.
 
 - **Upload foundation.** The app has no image upload or storage yet. The same
   foundation is needed by profile photos (`MysteryMixClub-b45qtw`) and club
@@ -101,7 +104,7 @@ inbox and thread, and in the email.
   sender's covers are never shown. This adds to the Guideline 1.2 coordination
   in §7.
 - **Playlists.** Spotify's API can set a playlist's cover image, so a mix built
-  on Spotify can carry its cover. Apple Music and YouTube playlists cannot; they
+  on Spotify carries its cover by default (custom or cassette). Apple Music and YouTube playlists cannot; they
   keep their defaults.
 - **Privacy.** Covers are deleted with the mix and with the account.
 
@@ -150,12 +153,9 @@ with the right-to-be-forgotten rule (PRD principle 3, technical design §10).
 
 ## 9. Open questions
 
-- Day boundary for the limits: UTC (simplest, proposed for v1) or the sender's
-  timezone.
-- Can two different members each send a mix to the same non-member before
-  they join, or is it one pending invite mix per address from anyone?
-- Cover art: is a cover optional (with a generated default, for example a
-  mosaic of the mix's album art or the theme set in type) or required? Should it
-  be pushed to Spotify playlists by default?
-- Whether mixes have a song count range (for example 3 to 15).
-- Whether a thread can be archived or muted without blocking.
+Resolved 2026-12-05: UTC days; one unused invite mix per sender per address;
+optional cover with an SVG cassette default, pushed to Spotify; 3 to 10 songs;
+muting/archiving a thread backlogged (`MysteryMixClub-9t35`).
+
+- Moderation design for this feature (images, enforcement actions, email
+  reputation): under discussion.

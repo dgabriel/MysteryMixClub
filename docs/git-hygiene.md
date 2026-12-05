@@ -275,4 +275,7 @@ history first (see above), don't reach for `--squash` as the fast way out.
 - Pushes to `main`/`develop` share one Postgres test DB serially — **never run two
   pushes concurrently** or pre-push deadlocks. This applies to any two concurrent
   `pytest` runs, not just pushes: don't kick off a second push while one is still
-  running its hook.
+  running its hook. Since ADR 0041 the hook and CI run `pytest -n auto`: the
+  workers *within* one run each get their own database
+  (`mysterymixclub_test_gw0`, `_gw1`, ...), but two separate runs still share
+  those same databases, so the one-run-at-a-time rule is unchanged.

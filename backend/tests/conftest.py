@@ -47,24 +47,68 @@ from dataclasses import dataclass, field
 # SongSearchService directly with fakes and never depend on this.
 os.environ["SONG_SEARCH_PROVIDER"] = "deezer"
 
+# Parallel runs (ADR 0041): which database this process uses. Must be imported
+# before the app, because it points the app's import-time engine at it.
+from tests._test_db import (  # noqa: E402
+    TEST_ASYNC_DATABASE_URL,
+    TEST_DATABASE_NAME,
+    TEST_SERVER_URL as _TEST_SERVER_URL,
+    XDIST_WORKER as _XDIST_WORKER,
+)
+
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from httpx import ASGITransport, AsyncClient
 
+import app.main as _app_main
 from app.services.youtube_resolver import YouTubeLookup
 from app.config import Settings, get_settings
 from app.db.base import Base
 from app.db.session import get_db
-from app.main import create_app
 from app.services.email import EmailSender, get_email_sender
 from app.services.youtube_resolver import get_youtube_resolver
 
 # Import models so they register on Base.metadata before create_all.
 from app.models import MagicLinkToken, Session, User  # noqa: F401
 
-TEST_ASYNC_DATABASE_URL = "postgresql+asyncpg://mmc:mmc@localhost:5432/mysterymixclub_test"
+# --- App pool (ADR 0041) -----------------------------------------------------
+# Building the FastAPI app costs ~34ms (FastAPI analyses every route's
+# dependencies) and the suite used to build one per test, about a fifth of the
+# whole run. The app holds no per-request state, and tests only ever vary it
+# through ``dependency_overrides``, so finished apps are reused: each test gets
+# an app no other code in that test holds, with its overrides cleared, and
+# every app handed out during a test goes back to the pool at teardown.
+# ``app.main.create_app`` is swapped for the pooled version here, before any
+# test module imports it, so the fixtures below and the tests that build their
+# own app both benefit. Production's ``create_app`` and ``app.main.app`` are
+# untouched; set MMC_TEST_FRESH_APPS=1 to fall back to a fresh app per call.
+_real_create_app = _app_main.create_app
+_app_pool: list = []
+_apps_in_use: list = []
+
+
+def _pooled_create_app():
+    app = _app_pool.pop() if _app_pool else _real_create_app()
+    app.dependency_overrides.clear()
+    _apps_in_use.append(app)
+    return app
+
+
+if os.environ.get("MMC_TEST_FRESH_APPS") != "1":
+    _app_main.create_app = _pooled_create_app
+create_app = _app_main.create_app
+
+
+@pytest.fixture(autouse=True)
+def _return_apps_to_pool():
+    yield
+    while _apps_in_use:
+        app = _apps_in_use.pop()
+        app.dependency_overrides.clear()
+        _app_pool.append(app)
+
 
 # Tables truncated before and after each test that opts into
 # ``real_session_factory`` (ADR 0005) — the rest of the suite is isolated by
@@ -114,7 +158,23 @@ def _schema() -> None:
     no asyncpg connection is ever shared across loops.
     """
 
+    async def _ensure_worker_database() -> None:
+        # Only xdist workers need this; the serial database is created by
+        # docker-compose / the CI service container. CREATE DATABASE can't run
+        # inside a transaction, hence AUTOCOMMIT on the maintenance database.
+        admin = create_async_engine(f"{_TEST_SERVER_URL}/postgres", isolation_level="AUTOCOMMIT")
+        async with admin.connect() as conn:
+            exists = await conn.scalar(
+                text("SELECT 1 FROM pg_database WHERE datname = :name"),
+                {"name": TEST_DATABASE_NAME},
+            )
+            if not exists:
+                await conn.execute(text(f'CREATE DATABASE "{TEST_DATABASE_NAME}"'))
+        await admin.dispose()
+
     async def _create() -> None:
+        if _XDIST_WORKER:
+            await _ensure_worker_database()
         eng = create_async_engine(TEST_ASYNC_DATABASE_URL, future=True)
         async with eng.begin() as conn:
             # Drop first so schema changes (new columns, constraints, indexes)

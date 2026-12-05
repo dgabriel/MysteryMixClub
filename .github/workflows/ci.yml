@@ -34,7 +34,18 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
+      # ADR 0042: node_modules restored by exact lockfile + Node version, so a hit
+      # is byte-for-byte what `npm ci` would install; only a miss pays ~50s.
+      # The Flaught job restores the same key.
+      - name: Restore node_modules
+        id: node-modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: frontend/node_modules
+          key: node-modules-${{ runner.os }}-node24-${{ hashFiles('frontend/package-lock.json') }}
+
       - name: Install dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
         run: npm ci
 
       - name: Lint
@@ -77,9 +88,9 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U mmc -d mysterymixclub_test"
-          --health-interval 10s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -97,13 +108,35 @@ jobs:
           PGPASSWORD=mmc psql -h localhost -U mmc -d mysterymixclub_test -c "SELECT pg_reload_conf();"
 
       - name: Set up Python
+        id: python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
           cache: pip
 
+      # ADR 0042: the virtualenv is cached by exact Python version, pyproject
+      # and ISO week. pyproject pins ranges, not a lockfile, so the weekly roll
+      # keeps new releases (security fixes included) flowing in at most a week
+      # late; a pyproject or Python change rebuilds immediately.
+      - name: Cache week
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore virtualenv
+        id: venv
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: backend/.venv
+          key: backend-venv-${{ runner.os }}-py${{ steps.python.outputs.python-version }}-${{ hashFiles('backend/pyproject.toml') }}-${{ steps.week.outputs.week }}
+
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        if: steps.venv.outputs.cache-hit != 'true'
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -e ".[dev]"
+
+      - name: Use virtualenv
+        run: echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Ruff (lint + format check)
         run: |
@@ -198,7 +231,15 @@ jobs:
       # This repo's root package.json has no test/lint scripts -- the real
       # toolchains live in frontend/ and backend/ -- so without these two
       # installs, both tools would silently find nothing and skip (ADR 0020).
+      - name: Restore node_modules
+        id: node-modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: frontend/node_modules
+          key: node-modules-${{ runner.os }}-node24-${{ hashFiles('frontend/package-lock.json') }}
+
       - name: Install frontend dependencies (for eslint / npm audit)
+        if: steps.node-modules.outputs.cache-hit != 'true'
         working-directory: frontend
         run: npm ci
 

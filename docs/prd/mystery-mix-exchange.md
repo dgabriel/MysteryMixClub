@@ -26,7 +26,7 @@ person-to-person way to trade music.
 | --- | --- |
 | Recipients | One recipient per mix. |
 | Theme | Every mix has a theme/title. A response may reuse the theme it answers or set its own. |
-| Cover art | Optional custom cover art. Without one, the mix gets a generated SVG cassette tape (never album art). Covers go onto Spotify playlists by default (details in §5). |
+| Cover art | v1: every mix gets a generated SVG cassette tape cover (never album art), pushed to Spotify playlists. Custom uploaded covers are a separate epic shared with club mixes and clubs (`MysteryMixClub-tqkx`), see §5. |
 | Size | 3 to 10 songs per mix. |
 | Thread | One ongoing thread per pair of people, holding every mix in both directions. |
 | Shared songs | Each thread keeps a list of every song exchanged, filterable by who sent it and searchable. |
@@ -37,7 +37,7 @@ person-to-person way to trade music.
 | "Seen" | Opening the mix in the app. Listening happens on the streaming service and is not tracked. |
 | Turn-taking | You can send a new mix or a response to someone only after you have opened their latest mix to you. Two mixes in a row to someone is allowed if they are already a member. A non-member can hold one unused invite mix from each sender: different members may each send to the same address, but one sender cannot send a second until the first is used. |
 | Limits | Two mixes per sender per day in total, and at most one per recipient per day. Days are UTC. |
-| Abuse controls | Unsubscribe link in every mystery-mix email; block and report in the app. |
+| Abuse controls | Unsubscribe link in every mystery-mix email; block and report in the app. No AI screening of user content (see §6). |
 
 ## 3. User journeys
 
@@ -87,36 +87,76 @@ email, with no account needed.
 5. **Free text** (theme, mix note, song notes) runs through the existing content
    filter (ADR 0036).
 
-## 5. Custom cover art
+## 5. Cover art
 
-A sender can attach an image as the mix's cover. It shows on the mix, in the
-inbox and thread, and in the email. Without one, the mix shows a generated SVG
-cassette tape (for example with the theme written on its label); album art is
-never used as a default.
+**v1: a generated cassette.** Every mix shows a generated SVG cassette tape as
+its cover, for example with the theme written on the label. Album art is never
+used as a default. It shows on the mix, in the inbox and thread, and in the
+email, and Spotify playlists built from the mix carry it (Spotify's API can set
+a playlist cover; Apple Music and YouTube playlists keep their defaults).
 
-- **Upload foundation.** The app has no image upload or storage yet. The same
-  foundation is needed by profile photos (`MysteryMixClub-b45qtw`) and club
-  header images (`MysteryMixClub-ub468m`), so it should be built once and
-  shared: object storage, size and type limits, server-side resizing, and
-  stripping image metadata (EXIF location) before storing.
-- **Moderation.** The text content filter cannot screen images, so a cover is
-  reportable like any other content (a report type for it), and a blocked
-  sender's covers are never shown. This adds to the Guideline 1.2 coordination
-  in §7.
-- **Playlists.** Spotify's API can set a playlist's cover image, so a mix built
-  on Spotify carries its cover by default (custom or cassette). Apple Music and YouTube playlists cannot; they
-  keep their defaults.
-- **Privacy.** Covers are deleted with the mix and with the account.
+**Custom covers are a separate epic** (`MysteryMixClub-tqkx`, on the board
+under Later), because covers are wanted for club mystery mixes and clubs too,
+and every user-uploaded image needs the same foundation and the same legal
+handling:
 
-## 6. Data (sketch, for technical design)
+1. Legal review of image-hosting obligations (`tqkx.1`): US 18 U.S.C. 2258A
+   reporting to NCMEC on actual knowledge and one-year preservation after a
+   report; a UK illegal-content risk assessment if the app has UK users.
+2. NCMEC electronic-service-provider registration and a Microsoft PhotoDNA
+   Cloud application (`tqkx.2`), both vetted and slow, so started early.
+3. An upload foundation (`tqkx.3`) that hash-matches every image against known
+   CSAM at upload time, before it is visible, then resizes it and strips
+   metadata.
+4. Match handling (`tqkx.4`): refuse neutrally, preserve for a year in
+   restricted storage, suspend uploads and sending, report, never tip off.
+5. Reportable images and block filtering for images (`tqkx.5`).
+6. The covers themselves: person-to-person mixes (`tqkx.6`), club mystery mixes
+   (`tqkx.7`), clubs (`tqkx.8`), and pushing custom covers to Spotify
+   (`tqkx.9`). Profile photos (`b45qtw`) and club images (`ub468m`) moved under
+   the same epic.
+
+Shipping v1 with the generated cassette only means the exchange carries no
+user-uploaded images, so none of the above blocks it.
+
+## 6. Moderation
+
+**Decided 2026-12-05: no AI screening of user content.** Moderation is the
+existing word-list content filter (ADR 0036) on every free-text field, plus
+reporting, blocking and human review. AI classification (an LLM classifier was
+considered) is out, in keeping with the PRD's "never an opt-out AI feature"
+principle.
+
+What the exchange adds:
+
+- **Reports** cover a received mix and each song note in it (`reports` changes
+  in §7), routed to the existing admin queue and moderation-contact email.
+- **Blocks** extend from clubmates to anyone you have exchanged mixes with, and
+  a report offers "block them too" as the notes flow already does.
+- **Unsubscribe** protects people without an account.
+- **Limits** (two a day, one per recipient, open-before-reply) slow abuse down
+  by construction.
+
+Proposed, not yet decided:
+
+- **Enforcement between "mark reviewed" and "delete the account":** take down a
+  single mix, suspend an account's sending, and an automatic brake (sending
+  paused after reports from several different people until an admin reviews).
+  Apple expects reports on user content to be acted on promptly, so review is a
+  staffing commitment as well as a feature.
+- **A separate sending subdomain for mystery-mix email,** so spam complaints
+  from unsolicited mixes cannot hurt delivery of login magic links, which share
+  the current domain.
+
+## 7. Data (sketch, for technical design)
 
 New tables, names provisional ("direct mix" internally to keep clear of club
 `mixes`):
 
 - `mix_threads` — one row per unordered pair of users.
-- `direct_mixes` — thread, sender, recipient, theme, note, cover image
-  reference (optional), created_at, opened_at, and for a non-member recipient
-  the invite it travels with.
+- `direct_mixes` — thread, sender, recipient, theme, note, created_at,
+  opened_at, and for a non-member recipient the invite it travels with. (A
+  custom cover reference arrives with `tqkx.6`; v1 covers are generated.)
 - `direct_mix_tracks` — the song identity and metadata shape of `submissions`
   (ISRC or source key, title, artist, album art, cached platform links) plus
   the optional note.
@@ -134,7 +174,7 @@ Changes to existing tables:
 Account deletion removes the person's threads, mixes and tracks, consistent
 with the right-to-be-forgotten rule (PRD principle 3, technical design §10).
 
-## 7. Dependencies and coordination
+## 8. Dependencies and coordination
 
 - **Moderation work in flight** (`MysteryMixClub-4vii.46`, App Store Guideline
   1.2, being done separately): the `reports` and `blocks` changes above should
@@ -144,18 +184,24 @@ with the right-to-be-forgotten rule (PRD principle 3, technical design §10).
 - **Email** uses the existing sender and `List-Unsubscribe` headers.
 - **iOS push** reuses the existing notification triggers and preferences.
 
-## 8. Out of scope (now on the board under Later)
+## 9. Out of scope (now on the board under Later)
 
+- Custom uploaded cover art, for this and for club mixes and clubs
+  (`MysteryMixClub-tqkx`).
 - Alerting admins as signups approach the user cap (`MysteryMixClub-rb77`).
 - A paid tier for more than two mixes a day (`MysteryMixClub-54ry`).
 - Friend mechanisms beyond typing an email address (`MysteryMixClub-vzxg`).
 - Sending one mix to several people.
 
-## 9. Open questions
+## 10. Open questions
 
 Resolved 2026-12-05: UTC days; one unused invite mix per sender per address;
 optional cover with an SVG cassette default, pushed to Spotify; 3 to 10 songs;
 muting/archiving a thread backlogged (`MysteryMixClub-9t35`).
 
-- Moderation design for this feature (images, enforcement actions, email
-  reputation): under discussion.
+Also resolved: no AI screening; custom covers split into
+`MysteryMixClub-tqkx`, v1 ships the generated cassette only.
+
+- Enforcement tools: which of take-down, send suspension and an automatic
+  report brake ship with v1?
+- Separate sending subdomain for mystery-mix email: yes or no?

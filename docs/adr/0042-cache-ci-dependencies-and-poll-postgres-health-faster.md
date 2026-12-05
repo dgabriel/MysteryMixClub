@@ -91,4 +91,10 @@ Fix: `.github/workflows/warm-caches.yml` builds the same keys on push to
 branch, whose caches every PR can read; Monday 00:30 UTC follows the ISO-week
 roll of the virtualenv key). On a hit it installs and saves nothing. It runs
 only on trusted branches, so the cache-trust reasoning above is unchanged.
-First-run verification on a fresh PR is recorded below once measured.
+Verified after merge: `warm-caches.yml`'s first run on `develop` saved all
+three caches under `refs/heads/develop`. The **first** CI run of a brand-new PR
+(#432) then restored node_modules in Frontend and Flaught and the virtualenv in
+Backend, skipped every install, and took Backend 86 s, Frontend 49 s, Flaught
+39 s. Until `warm-caches.yml` reaches `main` through a promotion, the weekly
+scheduled refresh does not run (scheduled workflows use the default branch);
+pushes to `develop` keep the caches current meanwhile.

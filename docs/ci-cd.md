@@ -118,6 +118,7 @@ same self-managed Droplets as the API:
 | File                              | On                        | Does                                                        |
 |-----------------------------------|---------------------------|-------------------------------------------------------------|
 | `.github/workflows/ci.yml`        | PR → `main` or `develop`  | Frontend lint/typecheck/test; backend ruff/mypy/pytest+cov; Flaught adversarial review (ADR 0020) — non-blocking, PR comment + artifact only |
+| `.github/workflows/warm-caches.yml` | push → `develop` / `main`; weekly on `main` | Builds `ci.yml`'s dependency caches (node_modules, backend virtualenv) where every PR can restore them, so a new PR's first run hits (ADR 0042). Installs nothing when the caches are current |
 | `.github/workflows/deploy-staging.yml` | push → `develop`     | Runs on a self-hosted runner living on the staging Droplet → `scripts/deploy-staging.sh` |
 | `.github/workflows/deploy-prod.yml`    | push → `main`        | `build-frontend` job (hosted runner, ungated): builds the SPA, uploads it as an artifact. `deploy` job: `environment: production` approval gate → self-hosted runner on the prod Droplet → downloads the artifact → `scripts/deploy-prod.sh` (MYS-259) |
 

@@ -23,6 +23,7 @@ then re-syncs the snapshot. Allowed writes, and only these:
   priority  bd update --priority
   create    bd create a new epic already labeled for a column
   link      make an existing parentless issue a child of a card
+  edit      bd update --title / --description
 Every bd call is an argv list (no shell). Requests must come from the page's
 own origin (Host/Origin checked) so another site can't drive bd from a browser.
 """
@@ -39,7 +40,7 @@ import sys
 import threading
 import webbrowser
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PAGE = REPO_ROOT / "roadmap" / "roadmap.html"
@@ -309,11 +310,45 @@ def do_link(payload: dict) -> None:
         bd("update", child["id"], f"--parent={parent['id']}")
 
 
+MAX_DESCRIPTION = 20_000
+
+
+def read_issue(issue_id: str) -> dict:
+    """Full title and description for the edit form. The board only carries a
+    truncated summary, and saving that back would cut the description short."""
+    if not ID_RE.match(issue_id or ""):
+        raise BdError("invalid issue id")
+    issue = json.loads(bd("show", issue_id, "--json"))[0]
+    return {
+        "id": issue["id"],
+        "title": issue["title"],
+        "description": issue.get("description") or "",
+    }
+
+
+def do_edit(payload: dict) -> None:
+    current = read_issue(str(payload.get("id", "")))
+    title = " ".join(str(payload.get("title", "")).split())
+    description = str(payload.get("description", "")).strip()
+    if not 3 <= len(title) <= 200:
+        raise BdError("title must be 3-200 characters")
+    if len(description) > MAX_DESCRIPTION:
+        raise BdError("description is too long")
+    args = []
+    if title != current["title"]:
+        args.append(f"--title={title}")
+    if description != current["description"].strip():
+        args.append(f"--description={description}")
+    if args:
+        bd("update", current["id"], *args)
+
+
 WRITES = {
     "move": do_move,
     "priority": do_priority,
     "create": do_create,
     "link": do_link,
+    "edit": do_edit,
 }
 
 
@@ -366,6 +401,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             board["unplaced"] = unplaced(issues)
             board["live"] = True
             return self._json(200, board)
+        if path == "/api/issue":
+            issue_id = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
+            try:
+                return self._json(200, read_issue(issue_id))
+            except (BdError, ValueError, IndexError, KeyError) as exc:
+                return self._json(400, {"error": str(exc) or "no such issue"})
         if path.startswith("/frontend/public/fonts/"):
             font = (FONTS_DIR / Path(path).name).resolve()
             if (

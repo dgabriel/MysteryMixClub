@@ -65,6 +65,10 @@
   .chip { font-family: var(--mono); font-size: 0.6rem; letter-spacing: 0.04em; text-transform: uppercase; background: var(--tile); border-radius: 1px; padding: 1px 6px; color: var(--muted); }
   .chip.p0, .chip.p1 { background: var(--accent-surface); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-hairline); }
   .card .title { font-size: 0.9375rem; line-height: 1.45; margin: 6px 0 8px; }
+  .card .actions { margin-left: auto; display: flex; gap: 12px; }
+  .card .actions .btn { padding: 0; font-size: 0.6rem; }
+  .edit-form { display: grid; gap: 8px; }
+  .edit-form .title-field { min-height: 0; font-size: 0.9375rem; line-height: 1.45; }
   .progress { display: flex; align-items: center; gap: 8px; }
   .bar { flex: 1; height: 4px; background: var(--track); border-radius: 1px; overflow: hidden; }
   .bar span { display: block; height: 100%; background: var(--accent); }
@@ -153,9 +157,10 @@
 <!-- Snapshot written by `scripts/roadmap.py sync`. Edit bd, not this block. -->
 <script id="roadmap-data" type="application/json">
 {
-  "as_of": null,
+  "as_of": "2026-10-10T18:44:54Z",
   "columns": ["now", "next", "later"],
   "cards": [
+    {"children_closed": 47, "children_open": [{"id": "MysteryMixClub-4vii.20", "status": "in_progress", "title": "Automate iOS archive + TestFlight upload via fastlane on a self-hosted runner"}, {"id": "MysteryMixClub-4vii.22", "status": "open", "title": "Decide whether to tighten Google's silent email-match relink (identity-conflict hardening)"}, {"id": "MysteryMixClub-4vii.23", "status": "open", "title": "Finish App Store Connect IAP submission for the tip jar (bundle with a future app version)"}, {"id": "MysteryMixClub-4vii.46", "status": "in_progress", "title": "App Store release gate: complete Guideline 1.2 moderation"}, {"id": "MysteryMixClub-4vii.6", "status": "open", "title": "backend: add FOR UPDATE locking to mix-opening state checks"}], "children_total": 52, "column": "now", "id": "MysteryMixClub-4vii", "priority": 1, "status": "open", "summary": "Dawn's directive 2026-09-13: build out the full iOS member app now, aggressively, stopping only short of super-admin functionality (which stays web-only per the PRD's own IOS-05 note: 'Exceptional platform-admin operations remain on web'). Architecture: point the Capacitor iOS b…", "title": "iOS milestone 2: run the real web app in the Capacitor shell (minus super-admin)", "type": "epic"}
   ],
   "shipped": [
   ]
@@ -257,14 +262,19 @@
   function cardNode(card) {
     const node = el("article", { class: "card", "aria-label": card.title });
     makeDraggable(node, card.id);
-    node.append(
-      el("div", { class: "meta" },
-        el("span", { class: "mono", text: card.id }),
-        priorityChip(card.priority),
-        card.type && card.type !== "epic" ? el("span", { class: "chip", text: card.type }) : null,
-        card.status === "in_progress" ? el("span", { class: "chip", text: "in progress" }) : null),
-      el("div", { class: "title", text: card.title }),
-    );
+    const meta = el("div", { class: "meta" },
+      el("span", { class: "mono", text: card.id }),
+      priorityChip(card.priority),
+      card.type && card.type !== "epic" ? el("span", { class: "chip", text: card.type }) : null,
+      card.status === "in_progress" ? el("span", { class: "chip", text: "in progress" }) : null);
+    if (live) {
+      meta.append(el("span", { class: "actions" },
+        el("button", { class: "btn quiet", type: "button", text: "Edit", "aria-label": `Edit ${card.id}`,
+          onclick: () => editCard(node, card) }),
+        el("button", { class: "btn quiet", type: "button", text: "Remove", "aria-label": `Remove ${card.id} from the roadmap`,
+          onclick: () => move(card.id, null) })));
+    }
+    node.append(meta, el("div", { class: "title", text: card.title }));
     if (card.children_total) {
       const pct = Math.round((100 * card.children_closed) / card.children_total);
       const bar = el("div", { class: "bar", role: "img", "aria-label": `${card.children_closed} of ${card.children_total} done` });
@@ -306,13 +316,42 @@
       api("link", { parent: card.id, child }).then(() => toast(`${child} added under ${card.id}`), () => {});
     });
 
-    const remove = el("button", { class: "btn quiet", type: "button", text: "Take off roadmap" });
-    remove.addEventListener("click", () => move(card.id, null));
-
     return el("div", { class: "controls" },
       el("div", { class: "row" }, moveSel, prioSel),
-      el("div", { class: "row" }, linkInput, linkBtn),
-      el("div", { class: "row" }, remove));
+      el("div", { class: "row" }, linkInput, linkBtn));
+  }
+
+  async function editCard(node, card) {
+    let issue;
+    try {
+      const res = await fetch("/api/issue?id=" + encodeURIComponent(card.id), { cache: "no-store" });
+      issue = await res.json();
+      if (!res.ok) throw new Error(issue.error || "could not read the bead");
+    } catch (err) {
+      toast(err.message, true);
+      return;
+    }
+    node.draggable = false; // or selecting text in the form drags the card
+    // A wrapping field, so a long title stays readable; the server folds any
+    // line breaks back into spaces, and Enter saves rather than adding one.
+    const title = el("textarea", { class: "title-field", rows: 2, required: true, minlength: 3, maxlength: 200, "aria-label": "Title" });
+    title.value = issue.title;
+    title.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); form.requestSubmit(); } });
+    const desc = el("textarea", { rows: 8, "aria-label": "Description" });
+    desc.value = issue.description;
+    const form = el("form", { class: "edit-form" },
+      el("span", { class: "mono", text: `Editing ${card.id}` }), title, desc,
+      el("div", { class: "row" },
+        el("button", { class: "btn primary", type: "submit", text: "Save" }),
+        el("button", { class: "btn quiet", type: "button", text: "Cancel", onclick: () => render() })));
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      api("edit", { id: card.id, title: title.value, description: desc.value })
+        .then(() => toast(`${card.id} saved`), () => {});
+    });
+    form.addEventListener("keydown", (e) => { if (e.key === "Escape") render(); });
+    node.replaceChildren(form);
+    title.focus();
   }
 
   function addForm(column) {

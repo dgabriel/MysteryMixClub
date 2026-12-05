@@ -18,7 +18,8 @@ change goes straight into bd through the bd CLI:
 | --- | --- |
 | Drag a card to another column, or use its column menu | swaps its `roadmap:*` label |
 | Drag an item from "Not on the roadmap" into a column | adds a `roadmap:*` label |
-| Take off roadmap | removes the `roadmap:*` label |
+| Edit (on the card) | `bd update --title / --description` |
+| Remove (on the card) | removes the `roadmap:*` label; the bead itself stays in bd |
 | Priority menu | `bd update --priority` |
 | + New roadmap item | `bd create --type=epic` with the column's label |
 | Add bead (in a card's details) | makes that bead a child of the card, only if it has no parent yet |

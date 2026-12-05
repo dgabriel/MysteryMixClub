@@ -122,6 +122,13 @@ class Settings(BaseSettings):
     # copy. No companion config. See docs/feature-flags.md.
     waitlist_enabled: bool = Field(default=False)
 
+    # Person-to-person mystery mixes (MysteryMixClub-ucsmr6). When on, members
+    # can send a themed mix to one person by email, with threads, responses and
+    # shared songs; /exchange routes and the client entry points appear. When
+    # off, /exchange routes 404 and the client hides the feature. No companion
+    # config. See docs/feature-flags.md and docs/prd/mystery-mix-exchange.md.
+    mix_exchange_enabled: bool = Field(default=False)
+
     # YouTube id retention sweep (MysteryMixClub-l4cv, ADR 0016). When on,
     # app.jobs.expire_youtube_ids clears cached submissions.youtube_video_id
     # values older than 30 days, as YouTube API Services Developer Policies

@@ -1,0 +1,604 @@
+"""Person-to-person mystery mixes (MysteryMixClub-ucsmr6).
+
+* ``GET  /api/v1/exchange/threads``              — your threads, plus invites still waiting
+* ``GET  /api/v1/exchange/threads/:id``          — one thread: its mixes and shared songs
+* ``GET  /api/v1/exchange/can-send?email=``      — would a mix to this address be allowed?
+* ``POST /api/v1/exchange/mixes``                — send a mix (3-10 songs) to one address
+* ``GET  /api/v1/exchange/mixes/:id``            — one mix, for its sender or recipient
+* ``POST /api/v1/exchange/mixes/:id/open``       — the recipient opened it ("seen")
+* ``GET  /api/v1/exchange/unsubscribe?token=``   — one-click opt-out of mystery-mix email
+
+Everything but unsubscribe 404s while ``MIX_EXCHANGE_ENABLED`` is off.
+Unsubscribe always works: an opt-out link in an old email must keep working.
+Rules: app.services.exchange; scope: docs/prd/mystery-mix-exchange.md.
+"""
+
+from __future__ import annotations
+
+import html
+import secrets
+import uuid
+from datetime import datetime, timezone
+from typing import Annotated, Any
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi.responses import HTMLResponse
+from jose import JWTError
+from pydantic import EmailStr, Field, StringConstraints, model_validator
+from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.routes.submissions import (
+    BANDCAMP_TRACK_ID_KEY,
+    Album,
+    AlbumArtUrl,
+    BandcampTrackId,
+    Isrc,
+    Note,
+    ShortText,
+    SourceKey,
+    SubmissionCreate,
+    YouTubeVideoId,
+    _assemble_track,
+)
+from app.api.wire import WireModel
+from app.auth.deps import get_current_user
+from app.auth.jwt import decode_mix_unsubscribe_token
+from app.config import Settings, get_settings
+from app.db.session import get_db
+from app.models.exchange import DirectMix, DirectMixTrack, MixEmailUnsubscribe, MixThread
+from app.models.invite import Invite
+from app.models.user import User
+from app.services import exchange as rules
+from app.services.content_filter import reject_if_flagged
+from app.services.email import EmailSender, get_email_sender
+from app.services.notifications import queue_mystery_mix_email
+from app.services.song_links import SongLinkAssembler, get_link_assembler
+from app.services.source_tracks import source_fields
+from app.services.youtube_resolver import YouTubeResolver, get_youtube_resolver
+
+router = APIRouter(prefix="/exchange", tags=["exchange"])
+
+_INVITE_TOKEN_BYTES = 32
+
+Theme = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+MixNote = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
+
+
+def require_enabled(settings: Settings = Depends(get_settings)) -> None:
+    if not settings.mix_exchange_enabled:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
+
+
+# --------------------------------------------------------------------------- #
+# Wire models
+# --------------------------------------------------------------------------- #
+
+
+class TrackIn(WireModel):
+    """A picked song, same shape as a club submission (MYS-201 identity rules)."""
+
+    isrc: Isrc | None = None
+    source_key: SourceKey | None = None
+    title: ShortText
+    artist: ShortText
+    album: Album | None = None
+    album_art_url: AlbumArtUrl | None = None
+    bandcamp_track_id: BandcampTrackId | None = None
+    youtube_video_id: YouTubeVideoId | None = None
+    note: Note | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one_identity(self) -> "TrackIn":
+        if bool(self.isrc) == bool(self.source_key):
+            raise ValueError("provide exactly one of isrc or source_key")
+        return self
+
+
+class SendMixRequest(WireModel):
+    recipient_email: EmailStr
+    theme: Theme
+    note: MixNote | None = None
+    tracks: list[TrackIn] = Field(min_length=rules.MIN_TRACKS, max_length=rules.MAX_TRACKS)
+
+
+class Person(WireModel):
+    id: str
+    display_name: str
+
+
+class TrackOut(WireModel):
+    position: int
+    isrc: str | None
+    source: str | None
+    source_url: str | None
+    title: str
+    artist: str
+    album: str | None
+    album_art_url: str | None
+    platform_links: dict[str, Any]
+    note: str | None
+
+
+class MixOut(WireModel):
+    id: str
+    thread_id: str | None
+    theme: str
+    note: str | None
+    sender: Person
+    recipient: Person | None
+    recipient_email: str | None
+    from_me: bool
+    opened_at: datetime | None
+    created_at: datetime
+    tracks: list[TrackOut]
+
+
+class MixSummary(WireModel):
+    id: str
+    theme: str
+    note: str | None
+    from_me: bool
+    opened_at: datetime | None
+    created_at: datetime
+    track_count: int
+
+
+class SendState(WireModel):
+    can_send: bool
+    reason: str | None
+    message: str | None
+
+
+class ThreadSummary(WireModel):
+    id: str
+    other: Person
+    last_activity_at: datetime
+    latest_theme: str | None
+    unopened_count: int
+    send: SendState
+
+
+class PendingInvite(WireModel):
+    mix_id: str
+    recipient_email: str
+    theme: str
+    created_at: datetime
+
+
+class InboxOut(WireModel):
+    threads: list[ThreadSummary]
+    pending: list[PendingInvite]
+
+
+class SharedSong(WireModel):
+    mix_id: str
+    mix_theme: str
+    from_me: bool
+    sent_at: datetime
+    track: TrackOut
+
+
+class ThreadOut(WireModel):
+    id: str
+    other: Person
+    mixes: list[MixSummary]
+    shared_songs: list[SharedSong]
+    send: SendState
+
+
+class CanSendOut(WireModel):
+    can_send: bool
+    reason: str | None
+    message: str | None
+    is_member: bool
+    display_name: str | None
+
+
+class SendMixOut(WireModel):
+    mix: MixOut
+    invited: bool
+
+
+# --------------------------------------------------------------------------- #
+# Helpers
+# --------------------------------------------------------------------------- #
+
+
+def _person(user: User) -> Person:
+    return Person(id=str(user.id), display_name=rules.display_name(user))
+
+
+def _track_out(t: DirectMixTrack) -> TrackOut:
+    source, source_url = source_fields(t.source_key)
+    links = {k: v for k, v in (t.platform_links or {}).items() if k != BANDCAMP_TRACK_ID_KEY}
+    return TrackOut(
+        position=t.position,
+        isrc=t.isrc,
+        source=source,
+        source_url=source_url,
+        title=t.title,
+        artist=t.artist,
+        album=t.album,
+        album_art_url=t.album_art_url,
+        platform_links=links,
+        note=t.note,
+    )
+
+
+async def _users(db: AsyncSession, ids: set[uuid.UUID]) -> dict[uuid.UUID, User]:
+    if not ids:
+        return {}
+    rows = await db.scalars(select(User).where(User.id.in_(ids)))
+    return {u.id: u for u in rows}
+
+
+async def _mix_out(db: AsyncSession, mix: DirectMix, me: User) -> MixOut:
+    people = await _users(db, {mix.sender_id} | ({mix.recipient_id} if mix.recipient_id else set()))
+    tracks = (
+        await db.scalars(
+            select(DirectMixTrack)
+            .where(DirectMixTrack.direct_mix_id == mix.id)
+            .order_by(DirectMixTrack.position)
+        )
+    ).all()
+    from_me = mix.sender_id == me.id
+    recipient = people.get(mix.recipient_id) if mix.recipient_id else None
+    return MixOut(
+        id=str(mix.id),
+        thread_id=str(mix.thread_id) if mix.thread_id else None,
+        theme=mix.theme,
+        note=mix.note,
+        sender=_person(people[mix.sender_id]),
+        recipient=_person(recipient) if recipient else None,
+        # The typed address is only ever shown back to the person who typed it.
+        recipient_email=mix.recipient_email if from_me else None,
+        from_me=from_me,
+        opened_at=mix.opened_at,
+        created_at=mix.created_at,
+        tracks=[_track_out(t) for t in tracks],
+    )
+
+
+def _send_state(check: rules.SendCheck) -> SendState:
+    return SendState(can_send=check.allowed, reason=check.reason, message=check.message)
+
+
+async def _load_thread_for(db: AsyncSession, thread_id: uuid.UUID, me: User) -> MixThread:
+    thread = await db.get(MixThread, thread_id)
+    if thread is None or me.id not in (thread.user_a_id, thread.user_b_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="thread not found")
+    return thread
+
+
+async def _load_mix_for(db: AsyncSession, mix_id: uuid.UUID, me: User) -> DirectMix:
+    mix = await db.get(DirectMix, mix_id)
+    if mix is None or me.id not in (mix.sender_id, mix.recipient_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="mix not found")
+    return mix
+
+
+# --------------------------------------------------------------------------- #
+# Routes
+# --------------------------------------------------------------------------- #
+
+
+@router.get("/threads", response_model=InboxOut, dependencies=[Depends(require_enabled)])
+async def list_threads(
+    me: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> InboxOut:
+    await rules.claim_pending_mixes(db, me)
+    threads = (
+        await db.scalars(
+            select(MixThread)
+            .where(or_(MixThread.user_a_id == me.id, MixThread.user_b_id == me.id))
+            .order_by(MixThread.last_activity_at.desc())
+        )
+    ).all()
+    others = await _users(
+        db, {t.user_b_id if t.user_a_id == me.id else t.user_a_id for t in threads}
+    )
+    now = datetime.now(timezone.utc)
+    out: list[ThreadSummary] = []
+    for t in threads:
+        other = others[t.user_b_id if t.user_a_id == me.id else t.user_a_id]
+        latest = await db.scalar(
+            select(DirectMix.theme)
+            .where(DirectMix.thread_id == t.id)
+            .order_by(DirectMix.created_at.desc())
+            .limit(1)
+        )
+        unopened = await db.scalar(
+            select(func.count())
+            .select_from(DirectMix)
+            .where(
+                DirectMix.thread_id == t.id,
+                DirectMix.recipient_id == me.id,
+                DirectMix.opened_at.is_(None),
+            )
+        )
+        check = await rules.check_can_send(db, me, other.email, settings, now)
+        out.append(
+            ThreadSummary(
+                id=str(t.id),
+                other=_person(other),
+                last_activity_at=t.last_activity_at,
+                latest_theme=latest,
+                unopened_count=unopened or 0,
+                send=_send_state(check),
+            )
+        )
+    # Unopened threads first, then by recent activity (already ordered).
+    out.sort(key=lambda s: s.unopened_count == 0)
+    pending = (
+        await db.scalars(
+            select(DirectMix)
+            .where(DirectMix.sender_id == me.id, DirectMix.recipient_id.is_(None))
+            .order_by(DirectMix.created_at.desc())
+        )
+    ).all()
+    return InboxOut(
+        threads=out,
+        pending=[
+            PendingInvite(
+                mix_id=str(m.id),
+                recipient_email=m.recipient_email,
+                theme=m.theme,
+                created_at=m.created_at,
+            )
+            for m in pending
+        ],
+    )
+
+
+@router.get(
+    "/threads/{thread_id}", response_model=ThreadOut, dependencies=[Depends(require_enabled)]
+)
+async def get_thread(
+    thread_id: uuid.UUID,
+    me: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> ThreadOut:
+    await rules.claim_pending_mixes(db, me)
+    thread = await _load_thread_for(db, thread_id, me)
+    other_id = thread.user_b_id if thread.user_a_id == me.id else thread.user_a_id
+    other = (await _users(db, {other_id}))[other_id]
+    mixes = (
+        await db.scalars(
+            select(DirectMix)
+            .where(DirectMix.thread_id == thread.id)
+            .order_by(DirectMix.created_at.desc())
+        )
+    ).all()
+    by_mix: dict[uuid.UUID, list[DirectMixTrack]] = {m.id: [] for m in mixes}
+    if mixes:
+        for t in await db.scalars(
+            select(DirectMixTrack)
+            .where(DirectMixTrack.direct_mix_id.in_(by_mix.keys()))
+            .order_by(DirectMixTrack.position)
+        ):
+            by_mix[t.direct_mix_id].append(t)
+    summaries: list[MixSummary] = []
+    shared: list[SharedSong] = []
+    for m in mixes:
+        from_me = m.sender_id == me.id
+        summaries.append(
+            MixSummary(
+                id=str(m.id),
+                theme=m.theme,
+                note=m.note,
+                from_me=from_me,
+                opened_at=m.opened_at,
+                created_at=m.created_at,
+                track_count=len(by_mix[m.id]),
+            )
+        )
+        # A mix you received but haven't opened stays a surprise: its songs
+        # join the shared list once it is opened.
+        if not from_me and m.opened_at is None:
+            continue
+        for t in by_mix[m.id]:
+            shared.append(
+                SharedSong(
+                    mix_id=str(m.id),
+                    mix_theme=m.theme,
+                    from_me=from_me,
+                    sent_at=m.created_at,
+                    track=_track_out(t),
+                )
+            )
+    check = await rules.check_can_send(db, me, other.email, settings, datetime.now(timezone.utc))
+    return ThreadOut(
+        id=str(thread.id),
+        other=_person(other),
+        mixes=summaries,
+        shared_songs=shared,
+        send=_send_state(check),
+    )
+
+
+@router.get("/can-send", response_model=CanSendOut, dependencies=[Depends(require_enabled)])
+async def can_send(
+    email: EmailStr = Query(...),
+    me: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> CanSendOut:
+    check = await rules.check_can_send(db, me, email, settings, datetime.now(timezone.utc))
+    return CanSendOut(
+        can_send=check.allowed,
+        reason=check.reason,
+        message=check.message,
+        is_member=check.recipient is not None,
+        display_name=rules.display_name(check.recipient) if check.recipient else None,
+    )
+
+
+@router.post(
+    "/mixes",
+    response_model=SendMixOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_enabled)],
+)
+async def send_mix(
+    payload: SendMixRequest,
+    background_tasks: BackgroundTasks,
+    me: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    sender: EmailSender = Depends(get_email_sender),
+    assembler: SongLinkAssembler = Depends(get_link_assembler),
+    youtube: YouTubeResolver = Depends(get_youtube_resolver),
+) -> SendMixOut:
+    reject_if_flagged(payload.theme)
+    reject_if_flagged(payload.note)
+    for t in payload.tracks:
+        reject_if_flagged(t.note)
+    identities = [t.isrc or t.source_key for t in payload.tracks]
+    if len(set(identities)) != len(identities):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="each song can only be in a mix once.",
+        )
+
+    # Resolve links before taking the lock: it is the slow, network-bound part.
+    resolved = [
+        await _assemble_track(
+            SubmissionCreate(**t.model_dump(exclude={"note"})), assembler, youtube
+        )
+        for t in payload.tracks
+    ]
+
+    # Serialize this sender's sends so two at once can't both pass the daily
+    # limit check.
+    await db.scalar(select(User.id).where(User.id == me.id).with_for_update())
+    now = datetime.now(timezone.utc)
+    check = await rules.check_can_send(db, me, payload.recipient_email, settings, now)
+    if not check.allowed:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=check.message)
+
+    email = rules.normalize_email(payload.recipient_email)
+    recipient = check.recipient
+    invite: Invite | None = None
+    thread: MixThread | None = None
+    if recipient is not None:
+        thread = await rules.get_or_create_thread(db, me.id, recipient.id)
+        thread.last_activity_at = now
+    else:
+        # A club-less, single-use invite locked to this address that never
+        # expires: it is how they join, past the waitlist, counted against the
+        # user cap when they sign up (docs/prd/mystery-mix-exchange.md).
+        invite = Invite(
+            club_id=None,
+            created_by=me.id,
+            token=secrets.token_urlsafe(_INVITE_TOKEN_BYTES),
+            email=email,
+            expires_at=None,
+        )
+        db.add(invite)
+        await db.flush()
+
+    mix = DirectMix(
+        thread_id=thread.id if thread else None,
+        sender_id=me.id,
+        recipient_id=recipient.id if recipient else None,
+        recipient_email=email,
+        theme=payload.theme,
+        note=payload.note or None,
+        invite_id=invite.id if invite else None,
+        created_at=now,
+    )
+    db.add(mix)
+    await db.flush()
+    for i, (t, (links, video_id, _answered)) in enumerate(zip(payload.tracks, resolved)):
+        if t.bandcamp_track_id:
+            links = {**links, BANDCAMP_TRACK_ID_KEY: t.bandcamp_track_id}
+        db.add(
+            DirectMixTrack(
+                direct_mix_id=mix.id,
+                position=i,
+                isrc=t.isrc,
+                source_key=t.source_key,
+                title=t.title,
+                artist=t.artist,
+                album=t.album,
+                album_art_url=t.album_art_url,
+                platform_links=links,
+                youtube_video_id=video_id,
+                note=t.note or None,
+            )
+        )
+    await db.commit()
+    await db.refresh(mix)
+
+    unsubscribed = await db.get(MixEmailUnsubscribe, email) is not None
+    if not unsubscribed:
+        base = settings.app_base_url.rstrip("/")
+        open_url = f"{base}/invite/{invite.token}" if invite else f"{base}/exchange/mixes/{mix.id}"
+        queue_mystery_mix_email(
+            background_tasks,
+            sender,
+            settings,
+            to_email=email,
+            sender_name=rules.display_name(me),
+            theme=mix.theme,
+            note=mix.note,
+            open_url=open_url,
+            invited=invite is not None,
+        )
+    return SendMixOut(mix=await _mix_out(db, mix, me), invited=invite is not None)
+
+
+@router.get("/mixes/{mix_id}", response_model=MixOut, dependencies=[Depends(require_enabled)])
+async def get_mix(
+    mix_id: uuid.UUID,
+    me: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> MixOut:
+    await rules.claim_pending_mixes(db, me)
+    return await _mix_out(db, await _load_mix_for(db, mix_id, me), me)
+
+
+@router.post("/mixes/{mix_id}/open", response_model=MixOut, dependencies=[Depends(require_enabled)])
+async def open_mix(
+    mix_id: uuid.UUID,
+    me: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> MixOut:
+    """Mark a received mix as seen. Idempotent; a no-op for the sender."""
+    await rules.claim_pending_mixes(db, me)
+    mix = await _load_mix_for(db, mix_id, me)
+    if mix.recipient_id == me.id and mix.opened_at is None:
+        mix.opened_at = datetime.now(timezone.utc)
+        await db.commit()
+        await db.refresh(mix)
+    return await _mix_out(db, mix, me)
+
+
+def _page(message: str) -> HTMLResponse:
+    return HTMLResponse(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+        "<title>MysteryMixClub</title>"
+        "<body style='font-family:system-ui;max-width:32rem;margin:4rem auto;padding:0 1rem'>"
+        f"<p>{html.escape(message)}</p></body>"
+    )
+
+
+@router.get("/unsubscribe", response_class=HTMLResponse)
+async def unsubscribe(token: str, db: AsyncSession = Depends(get_db)) -> HTMLResponse:
+    """Opt an address out of all mystery-mix email. Unauthenticated (it works
+    from the email, with or without an account), idempotent, always 200 so mail
+    clients that pre-fetch links don't flag it, and independent of the feature
+    flag so an old email's link always works."""
+    try:
+        email = decode_mix_unsubscribe_token(token)
+    except JWTError:
+        return _page("That unsubscribe link didn't work. Try the link from a more recent email.")
+    await db.execute(pg_insert(MixEmailUnsubscribe).values(email=email).on_conflict_do_nothing())
+    await db.commit()
+    return _page("You won't get any more mystery mix emails at this address.")

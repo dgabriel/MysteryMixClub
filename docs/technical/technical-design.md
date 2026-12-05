@@ -424,6 +424,31 @@ PRIMARY KEY (blocker_id, blocked_id)
 > is allowed; only self-blocks (400) and never-clubmates (neutral 404) are
 > rejected.
 
+### mix_threads, direct_mixes, direct_mix_tracks, mix_email_unsubscribes
+```
+mix_threads             one per pair of people (person-to-person mystery mixes)
+  id, user_a_id, user_b_id (users, CASCADE; user_a_id < user_b_id, UNIQUE pair),
+  created_at, last_activity_at
+
+direct_mixes            one themed mix from one person to one person
+  id, thread_id (nullable), sender_id, recipient_id (nullable), recipient_email,
+  theme, note, invite_id (invites, SET NULL), opened_at, created_at
+  CHECK (thread_id IS NULL) = (recipient_id IS NULL)
+
+direct_mix_tracks       3-10 per mix; submission-shaped song identity
+  id, direct_mix_id (CASCADE), position (UNIQUE per mix), isrc | source_key,
+  title, artist, album, album_art_url, platform_links JSONB, youtube_video_id, note
+
+mix_email_unsubscribes  address-keyed opt-out from all mystery-mix email
+  email (PK), created_at
+```
+> MysteryMixClub-ucsmr6, scope in `docs/prd/mystery-mix-exchange.md`, behind
+> `MIX_EXCHANGE_ENABLED`. A mix to someone without an account has no thread or
+> recipient yet and travels with an email-locked, never-expiring, club-less
+> invite; it attaches to both when that address signs up. "Opened" is the only
+> seen signal. Every user reference cascades and the purge job deletes these
+> rows explicitly; unsubscribes are kept (an opt-out survives the account).
+
 ### magic_link_tokens
 ```
 id                  UUID PRIMARY KEY
@@ -624,6 +649,26 @@ GET    /mixes/:id/votes/mine    Get current user's votes
 POST   /submissions/:id/notes   Leave a note on a submission
 GET    /submissions/:id/notes   Get notes on a submission
 ```
+
+### Mystery mix exchange (person-to-person, behind `MIX_EXCHANGE_ENABLED`)
+```
+GET    /exchange/threads            Your threads (unopened first) + your invites still waiting
+GET    /exchange/threads/:id        One thread: mixes newest first, shared songs, can-send state
+GET    /exchange/can-send?email=    Would a mix to this address be allowed? (reason + message)
+POST   /exchange/mixes              Send: { recipient_email, theme, note?, tracks[3..10] } -> 201;
+                                    409 with a user-facing reason when a rule says no
+GET    /exchange/mixes/:id          One mix, for its sender or recipient only (404 otherwise)
+POST   /exchange/mixes/:id/open     Recipient opened it ("seen"); idempotent
+GET    /exchange/unsubscribe?token= One-click opt-out for an address (unauthenticated, always on)
+```
+> MysteryMixClub-ucsmr6. Rules live in `app/services/exchange.py` so the
+> can-send answer and the send enforcement are one code path: two mixes per
+> sender per UTC day and one per recipient, open-before-reply (the sender must
+> have opened the recipient's latest mix to them), one unused invite mix per
+> sender per address, blocks either way and address opt-outs refuse neutrally,
+> and a non-member invite respects the user cap. A sender's sends are
+> serialized on their user row. Mixes sent to an address before it had an
+> account are claimed on that account's first exchange read.
 
 ### Moderation (Guideline 1.2)
 ```

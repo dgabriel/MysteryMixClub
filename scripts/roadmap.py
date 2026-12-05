@@ -155,6 +155,8 @@ def build_board(issues: list[dict]) -> dict:
         if i["id"] in on_board or i.get("parent") in on_board
     ]
     return {
+        # Shown at the top of the page; the repo folder is the project's name.
+        "project": REPO_ROOT.name,
         "columns": list(COLUMNS),
         "cards": cards,
         "shipped": shipped[:SHIPPED_LIMIT],
@@ -190,6 +192,7 @@ def unplaced(issues: list[dict]) -> list[dict]:
 def render_snapshot(board: dict) -> str:
     # One card per line keeps git diffs readable: a moved card is a one-line change.
     lines = ["{"]
+    lines.append(f'  "project": {json.dumps(board["project"], ensure_ascii=False)},')
     lines.append(f'  "as_of": {json.dumps(board["as_of"])},')
     lines.append(f'  "columns": {json.dumps(board["columns"])},')
     for key in ("cards", "shipped"):

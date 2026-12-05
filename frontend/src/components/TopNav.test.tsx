@@ -37,6 +37,7 @@ function setAuth(isPlatformAdmin: boolean) {
     needsOnboarding: false,
     applyDisplayName: vi.fn(),
     preferredService: null,
+    mixExchangeEnabled: false,
     tosAccepted: true,
     applyTosAccepted: vi.fn(),
   });
@@ -60,6 +61,7 @@ function setUnauthed(status: "unauthenticated" | "loading" = "unauthenticated") 
     needsOnboarding: false,
     applyDisplayName: vi.fn(),
     preferredService: null,
+    mixExchangeEnabled: false,
     tosAccepted: true,
     applyTosAccepted: vi.fn(),
   });

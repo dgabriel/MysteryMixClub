@@ -58,6 +58,7 @@ function setAuth(isPlatformAdmin: boolean) {
     needsOnboarding: false,
     applyDisplayName: vi.fn(),
     preferredService: null,
+    mixExchangeEnabled: false,
     tosAccepted: true,
     applyTosAccepted: vi.fn(),
   });

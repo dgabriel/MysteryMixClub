@@ -1,12 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { JoinClubScreen } from "./JoinClubScreen";
-import {
-  ApiError,
-  acceptInvite,
-  getInvitePreview,
-  type InvitePreview,
-} from "../services/api";
+import { ApiError, acceptInvite, getInvitePreview, type InvitePreview } from "../services/api";
 import { useAuth } from "../hooks/useAuth";
 import { markJustJoinedClub } from "../data/onboardingGuides";
 
@@ -77,7 +72,11 @@ export function JoinClubRoute() {
         // to do here (a new account auto-completed signup via /auth/verify
         // before ever reaching this page), so just send them home.
         if (result.club_id === null && isAuthenticated) {
-          navigate("/home", { replace: true });
+          // A mystery-mix invite (MysteryMixClub-ucsmr6) lands on the mix the
+          // person was sent; any other platform invite goes home.
+          navigate(result.mix_id ? `/exchange/mixes/${result.mix_id}` : "/home", {
+            replace: true,
+          });
           return;
         }
         setPreview(result);
@@ -112,9 +111,7 @@ export function JoinClubRoute() {
         setJoining(false);
         return;
       }
-      setJoinError(
-        err instanceof ApiError ? err.message : "couldn't join the club. try again.",
-      );
+      setJoinError(err instanceof ApiError ? err.message : "couldn't join the club. try again.");
       setJoining(false);
     }
   }

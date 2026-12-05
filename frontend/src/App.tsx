@@ -5,6 +5,7 @@ import { Navigate, createBrowserRouter, useParams } from "react-router";
 // package export is for non-DOM contexts like tests instead.
 import { RouterProvider } from "react-router/dom";
 import { AuthProvider } from "./hooks/AuthProvider";
+import { useAuth } from "./hooks/useAuth";
 import { AppOfflineOverlay } from "./components/OfflineScreen";
 import { IS_NATIVE_BUILD } from "./lib/platform";
 import { registerDeepLinkHandler } from "./native/deepLinks";
@@ -60,6 +61,18 @@ const AdminMetricsRoute = lazy(() =>
 );
 const ProfileRoute = lazy(() =>
   import("./pages/ProfileRoute").then((m) => ({ default: m.ProfileRoute })),
+);
+const ExchangeInboxRoute = lazy(() =>
+  import("./pages/ExchangeInboxRoute").then((m) => ({ default: m.ExchangeInboxRoute })),
+);
+const ExchangeThreadRoute = lazy(() =>
+  import("./pages/ExchangeThreadRoute").then((m) => ({ default: m.ExchangeThreadRoute })),
+);
+const ExchangeMixRoute = lazy(() =>
+  import("./pages/ExchangeMixRoute").then((m) => ({ default: m.ExchangeMixRoute })),
+);
+const ExchangeComposeRoute = lazy(() =>
+  import("./pages/ExchangeComposeRoute").then((m) => ({ default: m.ExchangeComposeRoute })),
 );
 const SubmissionHistoryRoute = lazy(() =>
   import("./pages/SubmissionHistoryRoute").then((m) => ({ default: m.SubmissionHistoryRoute })),
@@ -125,6 +138,14 @@ function LegacyPathRedirect({ prefix }: { prefix: "clubs" | "mixes" }) {
 /** Wraps a lazy-loaded route element in its own Suspense boundary (MYS-240) so
  *  only that route's content shows the loading motif — a lazy child inside
  *  AuthedLayout never unmounts the persistent TopNav around it. */
+/** Hides the mystery mix exchange while the server flag is off: wait for the
+ *  profile (which carries the flag), then render or send the person home. */
+function ExchangeGate({ children }: { children: ReactNode }) {
+  const { profileStatus, mixExchangeEnabled } = useAuth();
+  if (profileStatus !== "ready") return <RouteFallback />;
+  return mixExchangeEnabled ? <>{children}</> : <Navigate to="/home" replace />;
+}
+
 function withSuspense(element: ReactNode) {
   return <Suspense fallback={<RouteFallback />}>{element}</Suspense>;
 }
@@ -157,6 +178,40 @@ const router = createBrowserRouter([
       { path: "/rounds/:id", element: <LegacyPathRedirect prefix="mixes" /> },
       { path: "/profile", element: withSuspense(<ProfileRoute />) },
       { path: "/profile/history", element: withSuspense(<SubmissionHistoryRoute />) },
+      // Person-to-person mystery mixes (MysteryMixClub-ucsmr6), behind the
+      // server's MIX_EXCHANGE_ENABLED flag.
+      {
+        path: "/exchange",
+        element: withSuspense(
+          <ExchangeGate>
+            <ExchangeInboxRoute />
+          </ExchangeGate>,
+        ),
+      },
+      {
+        path: "/exchange/new",
+        element: withSuspense(
+          <ExchangeGate>
+            <ExchangeComposeRoute />
+          </ExchangeGate>,
+        ),
+      },
+      {
+        path: "/exchange/threads/:id",
+        element: withSuspense(
+          <ExchangeGate>
+            <ExchangeThreadRoute />
+          </ExchangeGate>,
+        ),
+      },
+      {
+        path: "/exchange/mixes/:id",
+        element: withSuspense(
+          <ExchangeGate>
+            <ExchangeMixRoute />
+          </ExchangeGate>,
+        ),
+      },
       ...(IS_NATIVE_BUILD
         ? []
         : [

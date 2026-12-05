@@ -650,6 +650,26 @@ POST   /submissions/:id/notes   Leave a note on a submission
 GET    /submissions/:id/notes   Get notes on a submission
 ```
 
+### Mystery mix exchange (person-to-person, behind `MIX_EXCHANGE_ENABLED`)
+```
+GET    /exchange/threads            Your threads (unopened first) + your invites still waiting
+GET    /exchange/threads/:id        One thread: mixes newest first, shared songs, can-send state
+GET    /exchange/can-send?email=    Would a mix to this address be allowed? (reason + message)
+POST   /exchange/mixes              Send: { recipient_email, theme, note?, tracks[3..10] } -> 201;
+                                    409 with a user-facing reason when a rule says no
+GET    /exchange/mixes/:id          One mix, for its sender or recipient only (404 otherwise)
+POST   /exchange/mixes/:id/open     Recipient opened it ("seen"); idempotent
+GET    /exchange/unsubscribe?token= One-click opt-out for an address (unauthenticated, always on)
+```
+> MysteryMixClub-ucsmr6. Rules live in `app/services/exchange.py` so the
+> can-send answer and the send enforcement are one code path: two mixes per
+> sender per UTC day and one per recipient, open-before-reply (the sender must
+> have opened the recipient's latest mix to them), one unused invite mix per
+> sender per address, blocks either way and address opt-outs refuse neutrally,
+> and a non-member invite respects the user cap. A sender's sends are
+> serialized on their user row. Mixes sent to an address before it had an
+> account are claimed on that account's first exchange read.
+
 ### Moderation (Guideline 1.2)
 ```
 POST   /reports                 Report UGC (v1: notes; content_type/reason constrained); commits to the admin queue before a best-effort email alert is queued for the moderation contact (4vii.48) — 4vii.13

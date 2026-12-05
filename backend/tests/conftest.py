@@ -296,6 +296,14 @@ def waitlist_enabled() -> bool:
 
 
 @pytest.fixture
+def mix_exchange_enabled() -> bool:
+    """The mystery mix exchange flag (MysteryMixClub-ucsmr6) injected into the
+    ``client`` fixture's settings. Defaults to False, the flag's production
+    default; exchange tests override it to True."""
+    return False
+
+
+@pytest.fixture
 def resend_webhook_secret() -> str:
     """Resend Inbound's Svix signing secret (MYS-242) injected into the
     ``client`` fixture's settings. Defaults to empty (route 503s); the
@@ -325,6 +333,7 @@ def _build_test_app(
     max_users: int,
     waitlist_enabled: bool,
     resend_webhook_secret: str,
+    mix_exchange_enabled: bool = False,
 ):
     """Build a fresh ASGI app with the standard test dependency overrides,
     binding ``get_db`` to whichever ``session_factory`` the caller passes in.
@@ -350,6 +359,7 @@ def _build_test_app(
         max_users=max_users,
         waitlist_enabled=waitlist_enabled,
         resend_webhook_secret=resend_webhook_secret,
+        mix_exchange_enabled=mix_exchange_enabled,
     )
 
     def override_get_settings() -> Settings:
@@ -371,6 +381,7 @@ async def client(
     max_users: int,
     waitlist_enabled: bool,
     resend_webhook_secret: str,
+    mix_exchange_enabled: bool,
 ) -> AsyncGenerator[AsyncClient, None]:
     """AsyncClient over the ASGI app with get_db / get_email_sender
     overridden. Bound to the test's single rollback-scoped ``connection``
@@ -385,6 +396,7 @@ async def client(
         max_users,
         waitlist_enabled,
         resend_webhook_secret,
+        mix_exchange_enabled,
     )
 
     transport = ASGITransport(app=app)
@@ -402,6 +414,7 @@ async def real_client(
     max_users: int,
     waitlist_enabled: bool,
     resend_webhook_secret: str,
+    mix_exchange_enabled: bool,
 ) -> AsyncGenerator[AsyncClient, None]:
     """Like ``client``, but each request gets a genuinely separate real
     connection (``real_session_factory``) instead of sharing the test's
@@ -417,6 +430,7 @@ async def real_client(
         max_users,
         waitlist_enabled,
         resend_webhook_secret,
+        mix_exchange_enabled,
     )
 
     transport = ASGITransport(app=app)

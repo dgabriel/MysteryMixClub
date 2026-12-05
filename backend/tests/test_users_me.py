@@ -148,6 +148,8 @@ async def test_get_me_returns_exact_profile_shape(client, db_session):
         "apple_linked",
         "push_lifecycle_enabled",
         "push_deadline_reminders_enabled",
+        # Feature flag mirrored to the client (MysteryMixClub-ucsmr6).
+        "mix_exchange_enabled",
     }
     assert body["id"] == str(user_id)
     assert body["display_name"] == "Bob"

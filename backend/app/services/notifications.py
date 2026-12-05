@@ -26,7 +26,7 @@ from fastapi import BackgroundTasks
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.jwt import create_unsubscribe_token
+from app.auth.jwt import create_mix_unsubscribe_token, create_unsubscribe_token
 from app.config import Settings
 from app.models.club import Club
 from app.models.club_member import ClubMember
@@ -213,7 +213,12 @@ def _unsubscribe_url(settings: Settings, user_id: uuid.UUID) -> str:
     return f"{base}/api/v1/notifications/unsubscribe?token={token}"
 
 
-def _wrap_html(body: str, unsubscribe_url: str) -> str:
+def _wrap_html(
+    body: str,
+    unsubscribe_url: str,
+    footer: str = "You're receiving this because you're in this club on MysteryMixClub. ",
+    unsubscribe_text: str = "Unsubscribe from these emails",
+) -> str:
     """Wrap a message body in the brand shell (wordmark + card surface) plus
     the unsubscribe footer. One shell for every dispatch path so mix events,
     deadline warnings, and the welcome email all read as the same product."""
@@ -227,9 +232,9 @@ def _wrap_html(body: str, unsubscribe_url: str) -> str:
         f"MysteryMixClub</div>"
         f"{body}"
         f'<p style="color:{_MUTED};font-size:12px;margin-top:24px">'
-        f"You're receiving this because you're in this club on MysteryMixClub. "
-        f'<a href="{unsubscribe_url}" style="color:{_MUTED}">Unsubscribe from these '
-        f"emails</a>.</p></div></div>"
+        f"{footer}"
+        f'<a href="{unsubscribe_url}" style="color:{_MUTED}">{unsubscribe_text}</a>.'
+        f"</p></div></div>"
     )
 
 
@@ -468,3 +473,76 @@ def _safe_send(
         sender.send(email, subject, html, headers)
     except Exception:  # noqa: BLE001 — never let a mail failure escape the task
         logger.exception("failed to send notification email to %s", email)
+
+
+# --------------------------------------------------------------------------- #
+# Person-to-person mystery mixes (MysteryMixClub-ucsmr6)
+# --------------------------------------------------------------------------- #
+
+
+def mix_unsubscribe_url(settings: Settings, email: str) -> str:
+    """One-click opt-out of all mystery-mix email for an ADDRESS (it may have
+    no account yet)."""
+    base = (settings.api_base_url or settings.app_base_url).rstrip("/")
+    return f"{base}/api/v1/exchange/unsubscribe?token={create_mix_unsubscribe_token(email)}"
+
+
+def mystery_mix_email(
+    settings: Settings,
+    *,
+    to_email: str,
+    sender_name: str,
+    theme: str,
+    note: str | None,
+    open_url: str,
+    invited: bool,
+) -> tuple[str, str, dict[str, str]]:
+    """Subject, HTML and headers for "X sent you a mystery mix!". The sender is
+    named in the subject on purpose: the recipient always knows who it is from
+    (abuse prevention, docs/prd/mystery-mix-exchange.md). ``invited`` is for an
+    address with no account: the link is their invite."""
+    name = " ".join(sender_name.split())  # no line breaks can reach a header
+    subject = f"{name} sent you a mystery mix!"
+    safe_name, safe_theme = _html.escape(name), _html.escape(theme)
+    parts = [
+        f"<p><strong>{safe_name}</strong> made you a mystery mix.</p>",
+        f'<p style="font-family:{_FONT_DISPLAY};font-size:20px;margin:16px 0">{safe_theme}</p>',
+    ]
+    if note:
+        parts.append(
+            f'<p style="border-left:2px solid {_BORDER};padding-left:12px;color:{_MUTED}">'
+            f"{_html.escape(note)}</p>"
+        )
+    if invited:
+        parts.append(
+            "<p>MysteryMixClub is where friends trade music. "
+            "Join with this email address to hear it and send one back.</p>"
+        )
+        parts.append(f"<p>{_link_html(open_url, 'join and listen')}</p>")
+    else:
+        parts.append(f"<p>{_link_html(open_url, 'open your mystery mix')}</p>")
+    url = mix_unsubscribe_url(settings, to_email)
+    html = _wrap_html(
+        "".join(parts),
+        url,
+        footer="You're receiving this because someone sent a mystery mix to this address. ",
+        unsubscribe_text="Stop all mystery mix emails",
+    )
+    headers = {
+        "List-Unsubscribe": f"<{url}>",
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    }
+    return subject, html, headers
+
+
+def queue_mystery_mix_email(
+    background_tasks: BackgroundTasks,
+    sender: EmailSender,
+    settings: Settings,
+    **kwargs,
+) -> None:
+    """Best-effort background send, like every other notification here: a
+    delivery failure is logged and never fails the request (the mix is already
+    in the recipient's inbox, or waiting on their invite)."""
+    subject, html, headers = mystery_mix_email(settings, **kwargs)
+    background_tasks.add_task(_safe_send, sender, kwargs["to_email"], subject, html, headers)

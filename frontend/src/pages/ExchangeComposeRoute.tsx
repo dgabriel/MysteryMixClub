@@ -118,6 +118,21 @@ export function ExchangeComposeRoute() {
     songs.length <= MAX_SONGS &&
     !sending;
 
+  // Say what's still missing beside a disabled send button, so it never sits
+  // greyed out without a reason. A blocked recipient already shows its own
+  // message above, so it isn't repeated here.
+  const missing: string[] = [];
+  if (!thread && !check) missing.push("their email");
+  if (theme.trim().length === 0) missing.push("a theme");
+  if (songs.length < MIN_SONGS) {
+    const more = MIN_SONGS - songs.length;
+    missing.push(`${more} more song${more === 1 ? "" : "s"}`);
+  }
+  const sendHint =
+    !recipientBlocked && !sending && missing.length > 0
+      ? `to send, add ${joinList(missing)}.`
+      : null;
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!canSubmit) return;
@@ -193,7 +208,7 @@ export function ExchangeComposeRoute() {
             value={theme}
             maxLength={80}
             onChange={(e) => setTheme(e.target.value)}
-            placeholder="songs for a rainy sunday"
+            placeholder="e.g. songs for a rainy sunday"
           />
           <TextField
             onPaper
@@ -242,9 +257,14 @@ export function ExchangeComposeRoute() {
 
           {error ? <FormError onPaper>{error}</FormError> : null}
 
-          <Button type="submit" disabled={!canSubmit}>
-            {sending ? "sending…" : "send mix"}
-          </Button>
+          <div>
+            <Button type="submit" disabled={!canSubmit}>
+              {sending ? "sending…" : "send mix"}
+            </Button>
+            {sendHint ? (
+              <p className="mt-3 text-sm leading-[1.6] text-ink-muted">{sendHint}</p>
+            ) : null}
+          </div>
         </form>
 
         {songs.length < MAX_SONGS ? (
@@ -263,4 +283,10 @@ export function ExchangeComposeRoute() {
       </main>
     </PaperSurface>
   );
+}
+
+/** "a", "a and b", "a, b and c" */
+function joinList(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }

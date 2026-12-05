@@ -186,4 +186,18 @@ describe("ExchangeComposeRoute", () => {
     expect(screen.getByDisplayValue("rainy sunday")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "send mix" })).toBeDisabled();
   });
+
+  it("says what is still missing while send is off", async () => {
+    render(
+      <MemoryRouter initialEntries={["/exchange/new"]}>
+        <Routes>
+          <Route path="/exchange/new" element={<ExchangeComposeRoute />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(
+      await screen.findByText("to send, add their email, a theme and 3 more songs."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "send mix" })).toBeDisabled();
+  });
 });

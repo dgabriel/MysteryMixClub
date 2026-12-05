@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MysteryMixClub Roadmap</title>
+<!--
+  Roadmap board over bd (MysteryMixClub-jzbp, ADR 0040).
+  Edit live:   python3 scripts/roadmap.py serve --open
+  Refresh the snapshot below without serving:  python3 scripts/roadmap.py sync
+  Opened straight from disk, the page shows the snapshot read-only.
+-->
+<style>
+  @font-face { font-family: "Big Shoulders Display"; src: url("../frontend/public/fonts/big-shoulders-display-var.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+  @font-face { font-family: "Libre Franklin"; src: url("../frontend/public/fonts/libre-franklin-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+  @font-face { font-family: "JetBrains Mono"; src: url("../frontend/public/fonts/jetbrains-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+
+  /* Design System v1.0 tokens (docs/design/style-guide.md). Hex mirrors the guide. */
+  :root {
+    --floor: #030304; --sunken: #070708; --card: #0D0D0F; --popover: #151617;
+    --tile: #1A1B1C; --panel: #28292A; --track: #393A3E;
+    --foreground: #F7F5F1; --muted: #8E8F93; --ghost: #5D5D5F;
+    --accent: #F3821D; --accent-hover: #FDA258; --accent-fg: #020202; --accent-surface: #1A1512;
+    --accent-hairline: rgba(201,139,48,0.25);
+    --link: #3FB1EA; --positive: #5DA260; --destructive-text: #F2716A;
+    --hairline-soft: rgba(255,255,255,0.05); --hairline: rgba(255,255,255,0.09); --hairline-strong: rgba(255,255,255,0.12);
+    --shadow-z2: 0 1px 2px rgba(0,0,0,0.5), 0 2px 6px rgba(0,0,0,0.35);
+    --shadow-z3: 0 2px 4px rgba(0,0,0,0.55), 0 6px 16px rgba(0,0,0,0.45);
+    --display: "Big Shoulders Display", "Arial Narrow", sans-serif;
+    --body: "Libre Franklin", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--floor); color: var(--foreground); }
+  body { font: 400 1rem/1.72 var(--body); padding: 32px; min-height: 100vh; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .eyebrow, .mono { font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.10em; font-size: 0.7rem; color: var(--muted); }
+  .mono { letter-spacing: 0.06em; font-size: 0.6rem; }
+
+  header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 32px; }
+  h1 { font: 800 clamp(2rem, 5vw, 3.25rem)/0.9 var(--display); text-transform: uppercase; letter-spacing: -0.01em; margin: 0 0 8px; }
+  .state { display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ghost); }
+  .live .dot { background: var(--positive); }
+
+  .banner { background: var(--sunken); border: 1px solid var(--hairline); border-radius: 2px; padding: 12px 16px; margin-bottom: 24px; font-size: 0.875rem; color: var(--muted); }
+  .banner code { font-family: var(--mono); color: var(--foreground); font-size: 0.8rem; }
+
+  .board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; align-items: start; }
+  .column { background: var(--sunken); border: 1px solid var(--hairline); border-radius: 2px; padding: 16px; min-height: 160px; transition: border-color 120ms; }
+  .column.drop { border-color: var(--accent); }
+  .column h2 { font: 700 1.375rem/1 var(--display); text-transform: uppercase; letter-spacing: -0.01em; margin: 0; display: flex; align-items: baseline; gap: 8px; }
+  .column[data-col="now"] h2 { color: var(--accent); }
+  .column .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  .cards { display: grid; gap: 8px; min-height: 48px; }
+  .empty { border: 1px dashed var(--hairline-strong); border-radius: 2px; padding: 16px; text-align: center; font-size: 0.8rem; color: var(--muted); }
+
+  .card { background: var(--card); border: 1px solid var(--hairline); border-radius: 2px; box-shadow: var(--shadow-z2); padding: 12px 16px; }
+  .card[draggable="true"] { cursor: grab; }
+  .card[draggable="true"]:hover { box-shadow: var(--shadow-z3); }
+  .card.dragging { opacity: 0.4; }
+  .card .meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .chip { font-family: var(--mono); font-size: 0.6rem; letter-spacing: 0.04em; text-transform: uppercase; background: var(--tile); border-radius: 1px; padding: 1px 6px; color: var(--muted); }
+  .chip.p0, .chip.p1 { background: var(--accent-surface); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-hairline); }
+  .card .title { font-size: 0.9375rem; line-height: 1.45; margin: 6px 0 8px; }
+  .progress { display: flex; align-items: center; gap: 8px; }
+  .bar { flex: 1; height: 4px; background: var(--track); border-radius: 1px; overflow: hidden; }
+  .bar span { display: block; height: 100%; background: var(--accent); }
+
+  details { margin-top: 8px; border-top: 1px solid var(--hairline-soft); padding-top: 8px; }
+  summary { cursor: pointer; font-family: var(--mono); font-size: 0.6rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "+ "; }
+  details[open] summary::before { content: "− "; }
+  .summary-text { font-size: 0.8rem; line-height: 1.6; color: var(--muted); margin: 8px 0; }
+  .kids { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 4px; font-size: 0.8rem; line-height: 1.45; }
+  .kids .mono { margin-right: 6px; }
+  .controls { display: grid; gap: 8px; margin-top: 8px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+  select, input[type="text"], textarea { background: var(--popover); border: 0; border-bottom: 1px solid var(--hairline-strong); border-radius: 0; padding: 4px 6px; font-size: 0.8rem; }
+  input[type="text"]:focus, textarea:focus { border-bottom-color: var(--accent); }
+  textarea { width: 100%; resize: vertical; min-height: 64px; font-family: var(--body); }
+  select { font-family: var(--mono); font-size: 0.65rem; letter-spacing: 0.06em; text-transform: uppercase; }
+  .btn { font-family: var(--mono); font-size: 0.65rem; letter-spacing: 0.06em; text-transform: uppercase; border: 0; border-radius: 1px; padding: 6px 10px; cursor: pointer; background: var(--tile); }
+  .btn:hover { background: var(--panel); }
+  .btn.primary { background: var(--accent); color: var(--accent-fg); }
+  .btn.primary:hover { background: var(--accent-hover); }
+  .btn.quiet { background: none; padding: 6px 0; text-decoration: underline; color: var(--muted); }
+  .btn.quiet:hover { color: var(--foreground); }
+
+  .add-form { background: var(--card); border: 1px solid var(--hairline); border-radius: 2px; padding: 12px; display: grid; gap: 8px; margin-top: 8px; }
+  .add-form input[type="text"] { width: 100%; font-size: 0.875rem; }
+
+  section.lower { margin-top: 48px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
+  section.lower h3 { font: 700 1.375rem/1 var(--display); text-transform: uppercase; letter-spacing: -0.01em; margin: 0 0 4px; }
+  .list { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 4px; max-height: 420px; overflow-y: auto; }
+  .list li { background: var(--card); border: 1px solid var(--hairline); border-radius: 2px; padding: 8px 12px; display: flex; gap: 8px; align-items: center; font-size: 0.8rem; line-height: 1.45; }
+  .list li .grow { flex: 1; min-width: 0; }
+  .list li[draggable="true"] { cursor: grab; }
+  .list.shipped li { background: none; }
+  .shipped .check { color: var(--positive); font-family: var(--mono); }
+  .filter { width: 100%; margin-top: 12px; }
+
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--panel); border-radius: 2px; box-shadow: var(--shadow-z3); padding: 10px 16px; font-size: 0.875rem; max-width: calc(100vw - 32px); opacity: 0; pointer-events: none; transition: opacity 160ms; }
+  .toast.show { opacity: 1; }
+  .toast.error { color: var(--destructive-text); }
+  .busy { opacity: 0.6; pointer-events: none; }
+
+  [hidden] { display: none !important; }
+
+  @media (max-width: 900px) {
+    body { padding: 16px; }
+    .board, section.lower { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="eyebrow">MysteryMixClub</div>
+    <h1>Roadmap</h1>
+  </div>
+  <div class="state mono" id="state"><span class="dot" aria-hidden="true"></span><span id="state-text">Snapshot</span></div>
+</header>
+
+<div class="banner" id="offline-banner" hidden>
+  Read-only snapshot from bd. To rearrange it, run <code>python3 scripts/roadmap.py serve --open</code> from the repo root.
+</div>
+
+<main>
+  <div class="board" id="board"></div>
+  <section class="lower">
+    <div id="unplaced-wrap" hidden>
+      <h3>Not on the roadmap</h3>
+      <div class="eyebrow">Open epics and features · drag one into a column</div>
+      <input type="text" class="filter" id="filter" placeholder="Filter by title or id" aria-label="Filter issues not on the roadmap">
+      <ul class="list" id="unplaced"></ul>
+    </div>
+    <div id="shipped-wrap" hidden>
+      <h3>Shipped</h3>
+      <div class="eyebrow">Recently closed roadmap items</div>
+      <ul class="list shipped" id="shipped"></ul>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<!-- Snapshot written by `scripts/roadmap.py sync`. Edit bd, not this block. -->
+<script id="roadmap-data" type="application/json">
+{
+  "as_of": null,
+  "columns": ["now", "next", "later"],
+  "cards": [
+  ],
+  "shipped": [
+  ]
+}
+</script><!-- /ROADMAP-DATA -->
+
+<script>
+(() => {
+  "use strict";
+  const COLUMN_NAMES = { now: "Now", next: "Next", later: "Later" };
+  const COLUMN_HINTS = { now: "In flight", next: "Up after now", later: "Worth keeping" };
+  let board = null;
+  let live = false;
+
+  const $ = (sel) => document.querySelector(sel);
+  const el = (tag, props = {}, ...kids) => {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k === "class") node.className = v;
+      else if (k === "text") node.textContent = v;
+      else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+      else if (v !== undefined && v !== null && v !== false) node.setAttribute(k, v === true ? "" : v);
+    }
+    for (const kid of kids) if (kid) node.append(kid);
+    return node;
+  };
+
+  let toastTimer;
+  function toast(message, isError = false) {
+    const t = $("#toast");
+    t.textContent = message;
+    t.className = "toast show" + (isError ? " error" : "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (t.className = "toast"), isError ? 6000 : 2400);
+  }
+
+  async function api(action, payload) {
+    document.body.classList.add("busy");
+    try {
+      const res = await fetch("/api/" + action, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "bd refused the change");
+      await refresh();
+      return data;
+    } catch (err) {
+      toast(err.message, true);
+      throw err;
+    } finally {
+      document.body.classList.remove("busy");
+    }
+  }
+
+  async function refresh() {
+    const res = await fetch("/api/board", { cache: "no-store" });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "could not read bd");
+    board = await res.json();
+    render();
+  }
+
+  // --- drag and drop -------------------------------------------------------
+  function makeDraggable(node, id) {
+    if (!live) return;
+    node.draggable = true;
+    node.addEventListener("dragstart", (e) => {
+      e.dataTransfer.setData("text/plain", id);
+      e.dataTransfer.effectAllowed = "move";
+      node.classList.add("dragging");
+    });
+    node.addEventListener("dragend", () => node.classList.remove("dragging"));
+  }
+  function makeDropZone(node, column) {
+    if (!live) return;
+    node.addEventListener("dragover", (e) => { e.preventDefault(); node.classList.add("drop"); });
+    node.addEventListener("dragleave", (e) => { if (!node.contains(e.relatedTarget)) node.classList.remove("drop"); });
+    node.addEventListener("drop", (e) => {
+      e.preventDefault();
+      node.classList.remove("drop");
+      const id = e.dataTransfer.getData("text/plain");
+      const card = (board.cards || []).find((c) => c.id === id);
+      if (card && card.column === column) return;
+      move(id, column);
+    });
+  }
+
+  async function move(id, column) {
+    await api("move", { id, column }).catch(() => {});
+    toast(column ? `${id} → ${COLUMN_NAMES[column]}` : `${id} taken off the roadmap`);
+  }
+
+  // --- rendering -----------------------------------------------------------
+  function priorityChip(p) {
+    return el("span", { class: "chip p" + p, text: "P" + p });
+  }
+
+  function cardNode(card) {
+    const node = el("article", { class: "card", "aria-label": card.title });
+    makeDraggable(node, card.id);
+    node.append(
+      el("div", { class: "meta" },
+        el("span", { class: "mono", text: card.id }),
+        priorityChip(card.priority),
+        card.type && card.type !== "epic" ? el("span", { class: "chip", text: card.type }) : null,
+        card.status === "in_progress" ? el("span", { class: "chip", text: "in progress" }) : null),
+      el("div", { class: "title", text: card.title }),
+    );
+    if (card.children_total) {
+      const pct = Math.round((100 * card.children_closed) / card.children_total);
+      const bar = el("div", { class: "bar", role: "img", "aria-label": `${card.children_closed} of ${card.children_total} done` });
+      bar.append(el("span", { style: `width:${pct}%` }));
+      node.append(el("div", { class: "progress" }, bar,
+        el("span", { class: "mono", text: `${card.children_closed}/${card.children_total}` })));
+    }
+
+    const details = el("details");
+    details.append(el("summary", { text: "Details" }));
+    if (card.summary) details.append(el("p", { class: "summary-text", text: card.summary }));
+    if (card.children_open && card.children_open.length) {
+      const list = el("ul", { class: "kids", "aria-label": "Open beads" });
+      for (const k of card.children_open) {
+        list.append(el("li", {}, el("span", { class: "mono", text: k.id }), document.createTextNode(k.title)));
+      }
+      details.append(list);
+    }
+    if (live) details.append(cardControls(card));
+    if (details.childElementCount > 1) node.append(details);
+    return node;
+  }
+
+  function cardControls(card) {
+    const moveSel = el("select", { "aria-label": `Move ${card.id}` },
+      ...["now", "next", "later"].map((c) => el("option", { value: c, text: COLUMN_NAMES[c], selected: c === card.column })));
+    moveSel.addEventListener("change", () => move(card.id, moveSel.value));
+
+    const prioSel = el("select", { "aria-label": `Priority of ${card.id}` },
+      ...[0, 1, 2, 3, 4].map((p) => el("option", { value: p, text: "P" + p, selected: p === card.priority })));
+    prioSel.addEventListener("change", () =>
+      api("priority", { id: card.id, priority: Number(prioSel.value) }).then(() => toast(`${card.id} is now P${prioSel.value}`), () => {}));
+
+    const linkInput = el("input", { type: "text", placeholder: "Bead id to add under this", "aria-label": `Add an existing bead under ${card.id}` });
+    const linkBtn = el("button", { class: "btn", type: "button", text: "Add bead" });
+    linkBtn.addEventListener("click", () => {
+      const child = linkInput.value.trim();
+      if (!child) return;
+      api("link", { parent: card.id, child }).then(() => toast(`${child} added under ${card.id}`), () => {});
+    });
+
+    const remove = el("button", { class: "btn quiet", type: "button", text: "Take off roadmap" });
+    remove.addEventListener("click", () => move(card.id, null));
+
+    return el("div", { class: "controls" },
+      el("div", { class: "row" }, moveSel, prioSel),
+      el("div", { class: "row" }, linkInput, linkBtn),
+      el("div", { class: "row" }, remove));
+  }
+
+  function addForm(column) {
+    const wrap = el("div");
+    const open = el("button", { class: "btn quiet", type: "button", text: "+ New roadmap item" });
+    const form = el("form", { class: "add-form", hidden: true });
+    const title = el("input", { type: "text", required: true, minlength: 3, maxlength: 200, placeholder: "Title", "aria-label": "Title" });
+    const desc = el("textarea", { placeholder: "What and why (optional)", "aria-label": "Description" });
+    form.append(title, desc,
+      el("div", { class: "row" },
+        el("button", { class: "btn primary", type: "submit", text: "Create epic" }),
+        el("button", { class: "btn quiet", type: "button", text: "Cancel", onclick: () => { form.hidden = true; open.hidden = false; } })));
+    open.addEventListener("click", () => { open.hidden = true; form.hidden = false; title.focus(); });
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      api("create", { title: title.value, description: desc.value, column })
+        .then((r) => toast(`Created ${r.id} in ${COLUMN_NAMES[column]}`), () => {});
+    });
+    wrap.append(open, form);
+    return wrap;
+  }
+
+  function render() {
+    const cards = board.cards || [];
+    const boardNode = $("#board");
+    boardNode.replaceChildren();
+    for (const col of board.columns || ["now", "next", "later"]) {
+      const mine = cards.filter((c) => c.column === col);
+      const column = el("section", { class: "column", "data-col": col, "aria-label": COLUMN_NAMES[col] });
+      makeDropZone(column, col);
+      column.append(el("div", { class: "head" },
+        el("h2", {}, document.createTextNode(COLUMN_NAMES[col]), el("span", { class: "mono", text: String(mine.length) })),
+        el("span", { class: "mono", text: COLUMN_HINTS[col] })));
+      const list = el("div", { class: "cards" });
+      if (mine.length) mine.forEach((c) => list.append(cardNode(c)));
+      else list.append(el("div", { class: "empty", text: live ? "Drag a card here" : "Nothing here yet" }));
+      column.append(list);
+      if (live) column.append(addForm(col));
+      boardNode.append(column);
+    }
+
+    const shipped = board.shipped || [];
+    $("#shipped-wrap").hidden = !shipped.length;
+    $("#shipped").replaceChildren(...shipped.map((c) =>
+      el("li", {}, el("span", { class: "check", text: "✓" }), el("span", { class: "mono", text: c.id }),
+        el("span", { class: "grow", text: c.title }))));
+
+    $("#unplaced-wrap").hidden = !live;
+    if (live) renderUnplaced();
+
+    const stamp = board.as_of ? new Date(board.as_of).toLocaleString() : "unknown";
+    $("#state").classList.toggle("live", live);
+    $("#state-text").textContent = live ? "Live from bd" : `Snapshot · bd as of ${stamp}`;
+  }
+
+  function renderUnplaced() {
+    const q = $("#filter").value.trim().toLowerCase();
+    const rows = (board.unplaced || []).filter((r) => !q || r.title.toLowerCase().includes(q) || r.id.toLowerCase().includes(q));
+    $("#unplaced").replaceChildren(...rows.map((r) => {
+      const add = el("select", { "aria-label": `Add ${r.id} to a column` },
+        el("option", { value: "", text: "Add to…" }),
+        ...["now", "next", "later"].map((c) => el("option", { value: c, text: COLUMN_NAMES[c] })));
+      add.addEventListener("change", () => add.value && move(r.id, add.value));
+      const li = el("li", {},
+        el("span", { class: "mono", text: r.id }),
+        priorityChip(r.priority),
+        r.type === "epic" ? el("span", { class: "chip", text: "epic" }) : null,
+        el("span", { class: "grow", text: r.title }),
+        add);
+      makeDraggable(li, r.id);
+      return li;
+    }));
+    if (!rows.length) $("#unplaced").append(el("li", {}, el("span", { class: "grow", text: "Nothing matches" })));
+  }
+
+  $("#filter").addEventListener("input", () => board && renderUnplaced());
+
+  async function boot() {
+    if (location.protocol.startsWith("http")) {
+      try {
+        live = true;
+        await refresh();
+        return;
+      } catch (err) {
+        live = false;
+      }
+    }
+    try {
+      board = JSON.parse($("#roadmap-data").textContent);
+    } catch (err) {
+      board = {};
+    }
+    $("#offline-banner").hidden = false;
+    render();
+  }
+  boot();
+})();
+</script>
+</body>
+</html>

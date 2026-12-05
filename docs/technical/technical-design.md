@@ -424,6 +424,31 @@ PRIMARY KEY (blocker_id, blocked_id)
 > is allowed; only self-blocks (400) and never-clubmates (neutral 404) are
 > rejected.
 
+### mix_threads, direct_mixes, direct_mix_tracks, mix_email_unsubscribes
+```
+mix_threads             one per pair of people (person-to-person mystery mixes)
+  id, user_a_id, user_b_id (users, CASCADE; user_a_id < user_b_id, UNIQUE pair),
+  created_at, last_activity_at
+
+direct_mixes            one themed mix from one person to one person
+  id, thread_id (nullable), sender_id, recipient_id (nullable), recipient_email,
+  theme, note, invite_id (invites, SET NULL), opened_at, created_at
+  CHECK (thread_id IS NULL) = (recipient_id IS NULL)
+
+direct_mix_tracks       3-10 per mix; submission-shaped song identity
+  id, direct_mix_id (CASCADE), position (UNIQUE per mix), isrc | source_key,
+  title, artist, album, album_art_url, platform_links JSONB, youtube_video_id, note
+
+mix_email_unsubscribes  address-keyed opt-out from all mystery-mix email
+  email (PK), created_at
+```
+> MysteryMixClub-ucsmr6, scope in `docs/prd/mystery-mix-exchange.md`, behind
+> `MIX_EXCHANGE_ENABLED`. A mix to someone without an account has no thread or
+> recipient yet and travels with an email-locked, never-expiring, club-less
+> invite; it attaches to both when that address signs up. "Opened" is the only
+> seen signal. Every user reference cascades and the purge job deletes these
+> rows explicitly; unsubscribes are kept (an opt-out survives the account).
+
 ### magic_link_tokens
 ```
 id                  UUID PRIMARY KEY

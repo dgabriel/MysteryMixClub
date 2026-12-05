@@ -77,6 +77,9 @@ class UserProfileResponse(WireModel):
     # "can this account currently receive a push."
     push_lifecycle_enabled: bool
     push_deadline_reminders_enabled: bool
+    # Feature flag mirrored to the client so it can show or hide the mystery
+    # mix exchange (MysteryMixClub-ucsmr6); the API enforces it independently.
+    mix_exchange_enabled: bool = False
 
 
 class UserProfileUpdate(WireModel):
@@ -180,6 +183,7 @@ async def _to_profile(user: User, settings: Settings, db: AsyncSession) -> UserP
         apple_linked=apple_linked,
         push_lifecycle_enabled=user.push_lifecycle_enabled,
         push_deadline_reminders_enabled=user.push_deadline_reminders_enabled,
+        mix_exchange_enabled=settings.mix_exchange_enabled,
     )
 
 

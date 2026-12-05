@@ -4,6 +4,7 @@ from app.models.block import Block
 from app.models.club import Club
 from app.models.club_member import ClubMember
 from app.models.device_push_token import DevicePushToken
+from app.models.exchange import DirectMix, DirectMixTrack, MixEmailUnsubscribe, MixThread
 from app.models.invite import Invite
 from app.models.login_attempt import LoginAttempt
 from app.models.magic_link_token import MagicLinkToken
@@ -27,6 +28,10 @@ __all__ = [
     "AppleMixPlaylist",
     "AuthIdentity",
     "Block",
+    "DirectMix",
+    "DirectMixTrack",
+    "MixEmailUnsubscribe",
+    "MixThread",
     "Club",
     "ClubMember",
     "DevicePushToken",

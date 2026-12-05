@@ -74,6 +74,23 @@ without it the app logs emails (`ConsoleEmailSender`) regardless of this flag.
    native Unsubscribe button (from the `List-Unsubscribe` header). See MYS-123.
 5. Flip to real delivery: set `EMAIL_REDIRECT_TO_TEST=false`, restart.
 
+### `MIX_EXCHANGE_ENABLED` — person-to-person mystery mixes
+
+| | |
+|---|---|
+| **Env var** | `MIX_EXCHANGE_ENABLED` (bool) |
+| **Companion** | none |
+| **Default** | `false` |
+| **Code** | `app/config.py`; enforced on every `/exchange` route (`app/api/routes/exchange.py`), mirrored to the client as `mix_exchange_enabled` on `GET /users/me` |
+| **Introduced** | MysteryMixClub-ucsmr6 (scope: `docs/prd/mystery-mix-exchange.md`) |
+| **Use in** | local and staging while the feature is built; prod once launched. |
+
+**What it does.** When `true`, members can send a themed mystery mix to one
+person by email, open received mixes, reply, and browse shared songs; the client
+shows the entry points. When `false`, every `/exchange` route returns 404 and
+the client hides the feature. Data already created stays in the database
+untouched, so turning it off and on again loses nothing.
+
 ### `WAITLIST_ENABLED` — public pre-launch waitlist
 
 | | |

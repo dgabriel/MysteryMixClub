@@ -46,7 +46,6 @@ from urllib.parse import parse_qs, urlparse
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PAGE = REPO_ROOT / "roadmap" / "roadmap.html"
-FONTS_DIR = REPO_ROOT / "frontend" / "public" / "fonts"
 
 LABEL_PREFIX = "roadmap:"
 COLUMNS = ("now", "next", "later")
@@ -431,14 +430,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(200, read_issue(issue_id))
             except (BdError, ValueError, IndexError, KeyError) as exc:
                 return self._json(400, {"error": str(exc) or "no such issue"})
-        if path.startswith("/frontend/public/fonts/"):
-            font = (FONTS_DIR / Path(path).name).resolve()
-            if (
-                font.parent == FONTS_DIR.resolve()
-                and font.suffix == ".woff2"
-                and font.is_file()
-            ):
-                return self._send(200, font.read_bytes(), "font/woff2")
         return self._send(404, b"not found", "text/plain")
 
     def do_POST(self) -> None:

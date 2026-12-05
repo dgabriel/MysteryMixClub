@@ -52,7 +52,9 @@ The roadmap is a view over bd, not data of its own:
 - The snapshot is only as fresh as the last sync; committing the page refreshes
   it, but GitHub's copy lags bd between commits.
 - Editing needs Python 3 and bd locally. The page itself has no build step and
-  no dependencies beyond the app's self-hosted fonts.
+  no dependencies. It is a dev tool, so it deliberately uses plain system
+  styling (system fonts, OS light/dark) rather than the app's design system;
+  that also keeps it portable to other bd projects.
 - Planned follow-up: generalize this into a reusable skill in
   `skills-to-pay-the-bills` once it has been used here.
 

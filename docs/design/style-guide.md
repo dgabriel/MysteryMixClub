@@ -451,6 +451,12 @@ the sweep ticket. Do not use it in new work.)
    Rendering both ranks as mono eyebrows is what made the mix screen read as
    one flat run of grey type with no landmarks. **If a new section can't
    decide which rank it is, it is minor.**
+8. **Caveat Bold is handwriting on a cassette label, and nothing else**
+   (`font-hand`, MysteryMixClub-ucsmr6.13). It writes a mix's title on the
+   full-colour `Cassette`, mixed case as typed, in the artwork's pen ink
+   `#2E2B27`. It is part of the picture, not UI type: the overlay is
+   `aria-hidden` because the page heading carries the same words. Never use it
+   for a label, heading or running copy.
 
 ### Sub-`text-xs` scale
 

@@ -5,7 +5,7 @@ import { ConcentricRings } from "../components/ConcentricRings";
 import { Card } from "../components/Card";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
-import { MixCassette } from "../components/exchange/MixCassette";
+import { Cassette } from "../components/Cassette";
 import { ExchangeTrackRow } from "../components/exchange/ExchangeTrackRow";
 import { ApiError, getExchangeThread, type ExchangeThread } from "../services/api";
 import { formatShortDate, respondPath } from "../utils/exchange";
@@ -112,7 +112,9 @@ export function ExchangeThreadRoute() {
                           onClick={() => navigate(`/exchange/mixes/${m.id}`)}
                           className="flex w-full items-center gap-4 text-left"
                         >
-                          <MixCassette theme={m.theme} width={72} />
+                          <div className="w-[148px] shrink-0">
+                            <Cassette />
+                          </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-mono text-mini uppercase tracking-mono-caps text-subtle-foreground">

@@ -4,7 +4,7 @@ import { PaperSurface } from "../components/PaperSurface";
 import { ConcentricRings } from "../components/ConcentricRings";
 import { Card } from "../components/Card";
 import { Button } from "../components/Button";
-import { MixCassette } from "../components/exchange/MixCassette";
+import { Cassette } from "../components/Cassette";
 import { ExchangeTrackRow } from "../components/exchange/ExchangeTrackRow";
 import {
   ApiError,
@@ -116,8 +116,8 @@ export function ExchangeMixRoute() {
               </Button>
             )}
 
-            <div className="mt-6 flex justify-center">
-              <MixCassette theme={mix.theme} width={280} />
+            <div className="mx-auto mt-6 w-full max-w-[560px] drop-shadow-cassette">
+              <Cassette title={mix.theme} />
             </div>
 
             <p className="mt-8 font-mono text-mini uppercase tracking-mono-caps text-ink-muted">

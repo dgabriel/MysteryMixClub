@@ -158,6 +158,11 @@ export default {
         "art-ink":
           "0 18px 44px rgba(0,0,0,0.18), 0 4px 10px rgba(0,0,0,0.10), 0 0 0 1px rgba(0,0,0,0.08)",
       },
+      // The full-colour cassette's soft shadow on paper (MysteryMixClub-ucsmr6.13).
+      // A drop-shadow, not a box-shadow, so it follows the tape's rounded shape.
+      dropShadow: {
+        cassette: "0 28px 32px rgba(0,0,0,0.35)",
+      },
       fontFamily: {
         display: ['"Big Shoulders Display"', "sans-serif"],
         sans: ['"Libre Franklin"', "system-ui", "-apple-system", "sans-serif"],
@@ -165,6 +170,9 @@ export default {
         // to `font-display` than `font-sans` would.
         body: ['"Libre Franklin"', "system-ui", "-apple-system", "sans-serif"],
         mono: ['"JetBrains Mono"', "ui-monospace", "monospace"],
+        // Caveat Bold: handwriting on a cassette label only, never UI copy
+        // (MysteryMixClub-ucsmr6.13).
+        hand: ['"Caveat"', "cursive"],
       },
       // Sub-`text-xs` steps the DS needs. `text-micro` is non-information-
       // bearing chrome only; the floor for any label a user must read is

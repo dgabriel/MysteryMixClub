@@ -4,7 +4,6 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { ExchangeInboxRoute } from "./ExchangeInboxRoute";
 import { ExchangeMixRoute } from "./ExchangeMixRoute";
 import { ExchangeComposeRoute } from "./ExchangeComposeRoute";
-import { MixCassette } from "../components/exchange/MixCassette";
 import {
   buildExchangeApplePlaylist,
   getAppleDeveloperToken,
@@ -89,19 +88,6 @@ function mix(overrides: Partial<ExchangeMix> = {}): ExchangeMix {
     ...overrides,
   };
 }
-
-describe("MixCassette", () => {
-  it("writes the theme on the label when it is big enough to read", () => {
-    render(<MixCassette theme="rainy sunday" width={240} />);
-    expect(screen.getByRole("img", { name: "cassette cover: rainy sunday" })).toBeInTheDocument();
-    expect(screen.getByText("rainy sunday")).toBeInTheDocument();
-  });
-
-  it("leaves the label blank when small, since the theme is shown beside it", () => {
-    render(<MixCassette theme="rainy sunday" width={72} />);
-    expect(screen.queryByText("rainy sunday")).not.toBeInTheDocument();
-  });
-});
 
 describe("ExchangeInboxRoute", () => {
   it("lists threads with new mixes and invites still waiting", async () => {

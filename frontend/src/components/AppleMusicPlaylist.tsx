@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Button } from "./Button";
-import { MODAL_PANEL, MODAL_SCRIM } from "./modalSurface";
+import { AppleMusicSignInModal } from "./playlists/AppleMusicSignIn";
+import { APPLE_MUSIC_HOME_URL, isAppleMobileOS } from "../lib/appleMusicDevice";
 import { MusicNoteIcon } from "./MusicNoteIcon";
 import { PlaylistRow } from "./playlists/PlaylistRow";
 import { ServiceMark } from "./playlists/ServiceMark";
@@ -62,34 +62,6 @@ import { music, musicErrorMessage, nativeMusicAvailable } from "../ios/music";
  *  the `Button` primitive. `disabled:` is emitted after `hover:` by Tailwind,
  *  so a disabled control can't pick up the hover color. */
 const NOTE_CLASS = "font-mono text-sm text-ink-muted";
-
-// Apple Music's own home page — a generic, always-resolvable destination for
-// mobile (MysteryMixClub-ap25). Deliberately not a specific resource: MYS-190's
-// `/library` and MYS-214/o3r8's `/library/playlist/{id}` were both tried on
-// mobile and both failed — the bare library link 404s, and the direct
-// playlist link shows "Item Not Available" even opened via the native Music
-// app's own `music://` scheme (so it's not a Safari-session or Universal
-// Links problem; the specific library resource just doesn't resolve for a
-// mobile client). Desktop's web player resolves the direct link fine and is
-// unaffected by any of this — see `opensExactPlaylist` below.
-const APPLE_MUSIC_HOME_URL = "https://music.apple.com";
-
-/**
- * True on a mobile OS with a native Apple Music app, where the direct
- * library-playlist link cannot be trusted (MysteryMixClub-ap25 — see
- * `APPLE_MUSIC_HOME_URL` above).
- *
- * iPadOS's Safari reports as "Macintosh" in its user-agent string (Apple
- * dropped the iPad identifier to unify with desktop Safari around iOS 13),
- * so a multi-touch "Mac" is treated as an iPad, not a real desktop.
- */
-function isAppleMobileOS(): boolean {
-  if (typeof navigator === "undefined") return false;
-  const ua = navigator.userAgent;
-  const isKnownMobile = /iPhone|iPad|iPod|Android/.test(ua);
-  const isIPadReportingAsMac = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
-  return isKnownMobile || isIPadReportingAsMac;
-}
 
 export function AppleMusicPlaylist({ mixId, entryCount }: { mixId: string; entryCount?: number }) {
   // Computed once — the OS doesn't change mid-session.
@@ -326,32 +298,11 @@ export function AppleMusicPlaylist({ mixId, entryCount }: { mixId: string; entry
         </p>
       ) : null}
       {error ? <p className={NOTE_CLASS}>{error}</p> : null}
-      {/* The reassurance interstitial is a modal: the shared white panel with a
-          dark border (ADR 0038), so its copy is `ink`. */}
       {showSignInModal ? (
-        <div className={MODAL_SCRIM}>
-          <div className={`w-full max-w-sm px-6 py-5 ${MODAL_PANEL}`}>
-            <p className="text-sm leading-[1.72] text-ink">
-              opens apple&apos;s own sign-in. we never see or store your apple id password.
-            </p>
-            <p className="mt-3 text-sm leading-[1.72] text-ink">
-              before you sign in, check that the page&apos;s address reads apple.com.
-            </p>
-            <div className="mt-6 flex gap-4">
-              <Button onPaper type="button" onClick={handleGenerate}>
-                continue to apple music
-              </Button>
-              <Button
-                onPaper
-                type="button"
-                variant="ghost"
-                onClick={() => setShowSignInModal(false)}
-              >
-                cancel
-              </Button>
-            </div>
-          </div>
-        </div>
+        <AppleMusicSignInModal
+          onContinue={handleGenerate}
+          onCancel={() => setShowSignInModal(false)}
+        />
       ) : null}
     </PlaylistRow>
   );

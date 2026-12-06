@@ -176,3 +176,32 @@ class SpotifyDirectMixPlaylist(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class AppleDirectMixPlaylist(Base):
+    """A direct mix built into one person's own Apple Music library
+    (MysteryMixClub-ucsmr6.8.3). Apple library playlists can't be shared
+    (MYS-107), so each person who wants one builds their own copy, as with a
+    club mix. Stores the playlist id, never a credential."""
+
+    __tablename__ = "apple_direct_mix_playlists"
+
+    direct_mix_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("direct_mixes.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    playlist_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    # As created in Apple, so the person can find it in their library on
+    # mobile, where a library playlist link doesn't open (MysteryMixClub-ap25).
+    playlist_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    # How many of the mix's songs Apple carried in this person's storefront,
+    # stored so a later visit can still say "2 of 3 songs".
+    track_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

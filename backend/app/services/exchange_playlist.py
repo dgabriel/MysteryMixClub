@@ -1,4 +1,9 @@
-"""Spotify playlists for person-to-person mystery mixes (MysteryMixClub-ucsmr6.8.2).
+"""Playlists for person-to-person mystery mixes.
+
+Spotify (MysteryMixClub-ucsmr6.8.2) is one unlisted playlist per mix on the
+shared account. Apple Music (ucsmr6.8.3) is further down: each person builds
+their own copy into their own library, as with a club mix.
+
 
 Built by the playlist worker on the same shared playlist account as club
 mixes, with three differences from :func:`generate_mix_playlist`:
@@ -22,8 +27,14 @@ from collections import Counter
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.exchange import DirectMix, DirectMixTrack, SpotifyDirectMixPlaylist
+from app.models.exchange import (
+    AppleDirectMixPlaylist,
+    DirectMix,
+    DirectMixTrack,
+    SpotifyDirectMixPlaylist,
+)
 from app.models.spotify_connection import SpotifyConnection
+from app.services.apple_music_client import AppleMusicClient
 from app.services.spotify_client import SpotifyApiError, SpotifyClient
 from app.services.spotify_playlist_generation import (
     _MAX_ERROR_SHARE,
@@ -127,5 +138,60 @@ async def generate_direct_mix_playlist(
         direct_mix_id=direct_mix_id, playlist_id=playlist_id, track_count=len(uris)
     )
     db.add(row)
+    await db.commit()
+    return row
+
+
+async def _tracks_in_order(db: AsyncSession, direct_mix_id: uuid.UUID) -> list[DirectMixTrack]:
+    return list(
+        await db.scalars(
+            select(DirectMixTrack)
+            .where(DirectMixTrack.direct_mix_id == direct_mix_id)
+            .order_by(DirectMixTrack.position)
+        )
+    )
+
+
+async def generate_direct_mix_apple_playlist(
+    mix: DirectMix,
+    user_id: uuid.UUID,
+    music_user_token: str,
+    db: AsyncSession,
+    client: AppleMusicClient,
+) -> AppleDirectMixPlaylist | None:
+    """Build the mix into the caller's own Apple Music library.
+
+    Same naming and order as the Spotify playlist. The Music User Token is used
+    for this request only and never stored. Songs Apple doesn't carry in the
+    caller's storefront are left out rather than failing the playlist; when it
+    carries none of them, nothing is created and this returns None. Building
+    again (say, after deleting it from the library) replaces the stored row.
+    Raises ``AppleMusicAuthError`` / ``AppleMusicApiError``; the route maps them.
+    """
+    tracks = await _tracks_in_order(db, mix.id)
+    # Apple's catalog is regional, so match in the caller's own storefront.
+    resolver = client.with_storefront(await client.storefront_for_user(music_user_token))
+    song_ids: list[str] = []
+    for t in tracks:
+        if not t.isrc:
+            continue
+        song_id = await resolver.catalog_song_id_for_isrc(t.isrc, t.title, t.artist)
+        if song_id:
+            song_ids.append(song_id)
+    if not song_ids:
+        return None
+
+    name = direct_playlist_name(mix.theme)
+    playlist_id = await client.create_library_playlist(
+        music_user_token, name, direct_playlist_description(), song_ids
+    )
+
+    row = await db.get(AppleDirectMixPlaylist, (mix.id, user_id))
+    if row is None:
+        row = AppleDirectMixPlaylist(direct_mix_id=mix.id, user_id=user_id)
+        db.add(row)
+    row.playlist_id = playlist_id
+    row.playlist_name = name
+    row.track_count = len(song_ids)
     await db.commit()
     return row

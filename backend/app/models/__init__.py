@@ -9,6 +9,7 @@ from app.models.exchange import (
     DirectMixTrack,
     MixEmailUnsubscribe,
     MixThread,
+    AppleDirectMixPlaylist,
     SpotifyDirectMixPlaylist,
 )
 from app.models.invite import Invite
@@ -38,6 +39,7 @@ __all__ = [
     "DirectMixTrack",
     "MixEmailUnsubscribe",
     "MixThread",
+    "AppleDirectMixPlaylist",
     "SpotifyDirectMixPlaylist",
     "Club",
     "ClubMember",

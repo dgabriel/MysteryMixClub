@@ -48,6 +48,7 @@ from app.auth.jwt import decode_mix_unsubscribe_token
 from app.config import Settings, get_settings
 from app.db.session import get_db
 from app.models.exchange import (
+    AppleDirectMixPlaylist,
     DirectMix,
     DirectMixTrack,
     MixEmailUnsubscribe,
@@ -58,11 +59,19 @@ from app.models.playlist_job import PlaylistJob
 from app.models.invite import Invite
 from app.models.user import User
 from app.services import exchange as rules
+from app.services.apple_music_client import (
+    AppleMusicApiError,
+    AppleMusicAuthError,
+    AppleMusicClient,
+    get_apple_music_client,
+    library_playlist_url,
+)
 from app.services.content_filter import reject_if_flagged
 from app.services.email import EmailSender, get_email_sender
 from app.services.notifications import queue_mystery_mix_email
 from app.services.song_links import SongLinkAssembler, get_link_assembler
 from app.services.source_tracks import source_fields
+from app.services.exchange_playlist import generate_direct_mix_apple_playlist
 from app.services.playlist_jobs import enqueue_direct_mix_playlist_job
 from app.services.spotify_playlist_generation import playlist_account_user_id
 from app.services.youtube_playlist import build_watch_videos_url, normalize_video_ids
@@ -141,6 +150,18 @@ class TrackOut(WireModel):
     note: str | None
 
 
+class ApplePlaylistOut(WireModel):
+    # The exact playlist. Opens on desktop only; mobile can't resolve a library
+    # playlist link (MysteryMixClub-ap25), so the page names it there instead.
+    url: str
+    name: str
+    track_count: int
+
+
+class BuildApplePlaylistRequest(WireModel):
+    music_user_token: str = Field(min_length=1, max_length=4096)
+
+
 class MixOut(WireModel):
     id: str
     thread_id: str | None
@@ -167,6 +188,10 @@ class MixOut(WireModel):
     spotify_status: Literal["building", "ready", "failed"] | None
     spotify_playlist_url: str | None
     spotify_track_count: int
+    # The viewer's own copy in their Apple Music library
+    # (MysteryMixClub-ucsmr6.8.3), or None if they haven't built one. Personal:
+    # the other person never sees it, and the link opens only for its owner.
+    apple_playlist: ApplePlaylistOut | None
 
 
 class MixSummary(WireModel):
@@ -325,6 +350,7 @@ async def _mix_out(db: AsyncSession, mix: DirectMix, me: User) -> MixOut:
     video_ids = normalize_video_ids([t.youtube_video_id for t in tracks if t.youtube_video_id])
     recipient = people.get(mix.recipient_id) if mix.recipient_id else None
     spotify_status, spotify_url, spotify_count = await _spotify_state(db, mix.id)
+    apple = await db.get(AppleDirectMixPlaylist, (mix.id, me.id))
     return MixOut(
         id=str(mix.id),
         thread_id=str(mix.thread_id) if mix.thread_id else None,
@@ -343,6 +369,15 @@ async def _mix_out(db: AsyncSession, mix: DirectMix, me: User) -> MixOut:
         spotify_status=spotify_status,
         spotify_playlist_url=spotify_url,
         spotify_track_count=spotify_count,
+        apple_playlist=_apple_out(apple) if apple else None,
+    )
+
+
+def _apple_out(row: AppleDirectMixPlaylist) -> ApplePlaylistOut:
+    return ApplePlaylistOut(
+        url=library_playlist_url(row.playlist_id),
+        name=row.playlist_name,
+        track_count=row.track_count,
     )
 
 
@@ -686,6 +721,57 @@ async def open_mix(
         await db.commit()
         await db.refresh(mix)
     return await _mix_out(db, mix, me)
+
+
+@router.post(
+    "/mixes/{mix_id}/apple-playlist",
+    response_model=ApplePlaylistOut,
+    dependencies=[Depends(require_enabled)],
+)
+async def build_apple_playlist(
+    mix_id: uuid.UUID,
+    payload: BuildApplePlaylistRequest,
+    me: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    client: AppleMusicClient = Depends(get_apple_music_client),
+) -> ApplePlaylistOut:
+    """Build the mix into the caller's own Apple Music library.
+
+    Either person on the mix may build their own copy. Synchronous, like a club
+    mix's Apple playlist: the Music User Token is a per-request credential that
+    is never stored, so it can't wait in the job queue.
+    """
+    if not client.is_configured:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="apple music is not configured",
+        )
+    await rules.claim_pending_mixes(db, me)
+    mix = await _load_mix_for(db, mix_id, me)
+    try:
+        row = await generate_direct_mix_apple_playlist(
+            mix, me.id, payload.music_user_token, db, client
+        )
+    except AppleMusicAuthError as exc:
+        # 401 so the page re-runs Apple's sign-in; same structured body as the
+        # club endpoint, so a client can tell it from a session expiry.
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={
+                "message": "apple music authorization expired; reconnect and try again",
+                "code": "apple_auth_expired",
+            },
+        ) from exc
+    except AppleMusicApiError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail="apple music request failed"
+        ) from exc
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="apple music doesn't have any of these songs.",
+        )
+    return _apple_out(row)
 
 
 def _page(message: str) -> HTMLResponse:

@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { ExchangeInboxRoute } from "./ExchangeInboxRoute";
 import { ExchangeMixRoute } from "./ExchangeMixRoute";
 import { ExchangeComposeRoute } from "./ExchangeComposeRoute";
 import { MixCassette } from "../components/exchange/MixCassette";
 import {
+  buildExchangeApplePlaylist,
+  getAppleDeveloperToken,
   getExchangeInbox,
   getExchangeMix,
   getExchangeThread,
@@ -24,12 +26,25 @@ vi.mock("../services/api", async () => {
     getExchangeMix: vi.fn(),
     getExchangeThread: vi.fn(),
     openExchangeMix: vi.fn(),
+    getAppleDeveloperToken: vi.fn(),
+    buildExchangeApplePlaylist: vi.fn(),
+  };
+});
+
+vi.mock("../services/musickit", async () => {
+  const actual =
+    await vi.importActual<typeof import("../services/musickit")>("../services/musickit");
+  return {
+    ...actual,
+    preloadAppleMusic: vi.fn().mockResolvedValue(undefined),
+    authorizeAppleMusic: vi.fn().mockResolvedValue("mut"),
   };
 });
 
 vi.mock("../hooks/useAuth", () => ({ useAuth: vi.fn() }));
 
 beforeEach(() => {
+  vi.mocked(getAppleDeveloperToken).mockResolvedValue({ token: null });
   vi.mocked(useAuth).mockReturnValue({
     status: "authenticated",
     isAuthenticated: true,
@@ -70,6 +85,7 @@ function mix(overrides: Partial<ExchangeMix> = {}): ExchangeMix {
     spotify_status: null,
     spotify_playlist_url: null,
     spotify_track_count: 0,
+    apple_playlist: null,
     ...overrides,
   };
 }
@@ -185,6 +201,44 @@ describe("ExchangeMixRoute", () => {
     );
     expect(await screen.findByText("building…")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /open playlist/ })).not.toBeInTheDocument();
+  });
+
+  it("builds the mix into your apple music library", async () => {
+    vi.mocked(getAppleDeveloperToken).mockResolvedValue({ token: "dev" });
+    vi.mocked(getExchangeMix).mockResolvedValue(mix({ opened_at: "2026-12-05T13:00:00Z" }));
+    vi.mocked(buildExchangeApplePlaylist).mockResolvedValue({
+      url: "https://music.apple.com/library/playlist/p.MIX",
+      name: "MysteryMixClub: rainy sunday",
+      track_count: 1,
+    });
+    render(
+      <MemoryRouter initialEntries={["/exchange/mixes/mix-1"]}>
+        <Routes>
+          <Route path="/exchange/mixes/:id" element={<ExchangeMixRoute />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("builds in your library")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /build this playlist in apple music/ }));
+    fireEvent.click(screen.getByRole("button", { name: "continue to apple music" }));
+
+    expect(
+      await screen.findByRole("link", { name: /open playlist in apple music/ }),
+    ).toHaveAttribute("href", "https://music.apple.com/library/playlist/p.MIX");
+    expect(buildExchangeApplePlaylist).toHaveBeenCalledWith("mix-1", "mut");
+  });
+
+  it("shows no apple row where apple music isn't offered", async () => {
+    vi.mocked(getExchangeMix).mockResolvedValue(mix({ opened_at: "2026-12-05T13:00:00Z" }));
+    render(
+      <MemoryRouter initialEntries={["/exchange/mixes/mix-1"]}>
+        <Routes>
+          <Route path="/exchange/mixes/:id" element={<ExchangeMixRoute />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("link", { name: /open playlist in youtube/ })).toBeVisible();
+    expect(screen.queryByText("builds in your library")).not.toBeInTheDocument();
   });
 
   it("does not mark your own sent mix as opened", async () => {

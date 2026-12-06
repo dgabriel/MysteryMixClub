@@ -6,8 +6,16 @@ import { Card } from "../components/Card";
 import { Button } from "../components/Button";
 import { MixCassette } from "../components/exchange/MixCassette";
 import { ExchangeTrackRow } from "../components/exchange/ExchangeTrackRow";
-import { ApiError, getExchangeMix, openExchangeMix, type ExchangeMix } from "../services/api";
-import { respondPath } from "../utils/exchange";
+import {
+  ApiError,
+  getAppleDeveloperToken,
+  getExchangeMix,
+  openExchangeMix,
+  type ExchangeMix,
+} from "../services/api";
+import { nativeMusicAvailable } from "../ios/music";
+import { respondPath, songCount } from "../utils/exchange";
+import { ExchangeApplePlaylist } from "../components/exchange/ExchangeApplePlaylist";
 import { PlaylistsSection } from "../components/playlists/PlaylistsSection";
 import { PlaylistRow } from "../components/playlists/PlaylistRow";
 import { ServiceMark } from "../components/playlists/ServiceMark";
@@ -28,6 +36,23 @@ export function ExchangeMixRoute() {
   const navigate = useNavigate();
   const [mix, setMix] = useState<ExchangeMix | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Apple's developer token, or null when Apple Music isn't offered here.
+  const [appleToken, setAppleToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    // The iOS app builds Apple playlists through its native bridge, which
+    // only knows club mixes so far, so the row stays off there for now.
+    if (nativeMusicAvailable()) return;
+    let active = true;
+    getAppleDeveloperToken()
+      .then((r) => {
+        if (active) setAppleToken(r.token);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!id) return;
@@ -109,7 +134,7 @@ export function ExchangeMixRoute() {
               </p>
             ) : null}
 
-            {mix.youtube_playlist_url || mix.spotify_status ? (
+            {mix.youtube_playlist_url || mix.spotify_status || appleToken ? (
               <PlaylistsSection>
                 {mix.youtube_playlist_url ? (
                   <PlaylistRow
@@ -145,6 +170,15 @@ export function ExchangeMixRoute() {
                     }
                   />
                 ) : null}
+                {appleToken ? (
+                  <ExchangeApplePlaylist
+                    developerToken={appleToken}
+                    mixId={mix.id}
+                    playlist={mix.apple_playlist}
+                    songTotal={mix.tracks.length}
+                    onBuilt={(apple_playlist) => setMix({ ...mix, apple_playlist })}
+                  />
+                ) : null}
               </PlaylistsSection>
             ) : null}
 
@@ -173,11 +207,6 @@ export function ExchangeMixRoute() {
       </main>
     </PaperSurface>
   );
-}
-
-/** "all 3 songs" / "2 of 3 songs", worded like every other playlist row. */
-function songCount(matched: number, total: number): string {
-  return matched >= total ? `all ${total} songs` : `${matched} of ${total} songs`;
 }
 
 /** A failed build reads like the club row's quiet "not built yet": it is

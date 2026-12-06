@@ -2222,6 +2222,17 @@ export type ExchangeMix = {
   spotify_status: "building" | "ready" | "failed" | null;
   spotify_playlist_url: string | null;
   spotify_track_count: number;
+  /** The viewer's own copy in their Apple Music library, or null if they
+   *  haven't built one (MysteryMixClub-ucsmr6.8.3). */
+  apple_playlist: ExchangeApplePlaylist | null;
+};
+
+/** `url` opens the exact playlist on desktop only; on mobile the page names
+ *  the playlist instead (MysteryMixClub-ap25). */
+export type ExchangeApplePlaylist = {
+  url: string;
+  name: string;
+  track_count: number;
 };
 
 export type ExchangeSendState = {
@@ -2315,6 +2326,19 @@ export function getExchangeMix(mixId: string): Promise<ExchangeMix> {
 /** Mark a received mix as opened ("seen"). Idempotent; no-op for the sender. */
 export function openExchangeMix(mixId: string): Promise<ExchangeMix> {
   return exchangeJson<ExchangeMix>(`/mixes/${mixId}/open`, { method: "POST" });
+}
+
+/** Build the mix into the caller's own Apple Music library. A 401 means
+ *  Apple's sign-in expired; a 422 means Apple has none of the songs. */
+export function buildExchangeApplePlaylist(
+  mixId: string,
+  musicUserToken: string,
+): Promise<ExchangeApplePlaylist> {
+  return exchangeJson<ExchangeApplePlaylist>(`/mixes/${mixId}/apple-playlist`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ music_user_token: musicUserToken }),
+  });
 }
 
 export function checkCanSendMix(email: string): Promise<ExchangeCanSend> {

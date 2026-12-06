@@ -12,3 +12,8 @@ export function respondPath(threadId: string, theme?: string): string {
   if (theme) params.set("theme", theme);
   return `/exchange/new?${params.toString()}`;
 }
+
+/** "all 3 songs" / "2 of 3 songs", worded like every other playlist row. */
+export function songCount(matched: number, total: number): string {
+  return matched >= total ? `all ${total} songs` : `${matched} of ${total} songs`;
+}

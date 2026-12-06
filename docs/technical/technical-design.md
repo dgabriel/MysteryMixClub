@@ -663,8 +663,13 @@ GET    /exchange/mixes/:id          One mix, for its sender or recipient only (4
                                      and spotify_status/_playlist_url/_track_count: an UNLISTED
                                      playlist on the shared account, named by theme only, built by
                                      the playlist worker (queued on send; queued on open for older
-                                     mixes; a failure is re-queued on open after an hour)
+                                     mixes; a failure is re-queued on open after an hour), and
+                                     apple_playlist: the VIEWER's own Apple library copy, or null
 POST   /exchange/mixes/:id/open     Recipient opened it ("seen"); idempotent
+POST   /exchange/mixes/:id/apple-playlist  Build it into the caller's Apple Music library:
+                                    { music_user_token } (per request, never stored) ->
+                                    { url, name, track_count }; 401 code apple_auth_expired,
+                                    422 when Apple has none of the songs, 503 unconfigured
 GET    /exchange/unsubscribe?token= One-click opt-out for an address (unauthenticated, always on)
 ```
 > MysteryMixClub-ucsmr6. Rules live in `app/services/exchange.py` so the

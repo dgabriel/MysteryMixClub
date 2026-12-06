@@ -157,3 +157,22 @@ class MixEmailUnsubscribe(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class SpotifyDirectMixPlaylist(Base):
+    """The unlisted Spotify playlist built for a direct mix on the shared
+    playlist account (MysteryMixClub-ucsmr6.8.2). Non-public: it isn't on the
+    account's profile or in search, but the link opens for anyone who has it.
+    Named by theme only, never a person's name."""
+
+    __tablename__ = "spotify_direct_mix_playlists"
+
+    direct_mix_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("direct_mixes.id", ondelete="CASCADE"), primary_key=True
+    )
+    playlist_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    # How many of the mix's songs Spotify carries, for "2 of 3 songs".
+    track_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

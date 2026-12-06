@@ -67,6 +67,9 @@ function mix(overrides: Partial<ExchangeMix> = {}): ExchangeMix {
     ],
     youtube_playlist_url: "https://www.youtube.com/watch_videos?video_ids=v1",
     youtube_track_count: 1,
+    spotify_status: null,
+    spotify_playlist_url: null,
+    spotify_track_count: 0,
     ...overrides,
   };
 }
@@ -146,6 +149,42 @@ describe("ExchangeMixRoute", () => {
       "https://www.youtube.com/watch_videos?video_ids=v1",
     );
     expect(screen.getByText("all 1 songs")).toBeInTheDocument();
+  });
+
+  it("links the spotify playlist once it is built, and says so while building", async () => {
+    vi.mocked(getExchangeMix).mockResolvedValue(
+      mix({
+        from_me: true,
+        spotify_status: "ready",
+        spotify_playlist_url: "https://open.spotify.com/playlist/pl1",
+        spotify_track_count: 1,
+      }),
+    );
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/exchange/mixes/mix-1"]}>
+        <Routes>
+          <Route path="/exchange/mixes/:id" element={<ExchangeMixRoute />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("link", { name: /open playlist in spotify/ })).toHaveAttribute(
+      "href",
+      "https://open.spotify.com/playlist/pl1",
+    );
+    unmount();
+
+    vi.mocked(getExchangeMix).mockResolvedValue(
+      mix({ from_me: true, youtube_playlist_url: null, spotify_status: "building" }),
+    );
+    render(
+      <MemoryRouter initialEntries={["/exchange/mixes/mix-1"]}>
+        <Routes>
+          <Route path="/exchange/mixes/:id" element={<ExchangeMixRoute />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("building…")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /open playlist/ })).not.toBeInTheDocument();
   });
 
   it("does not mark your own sent mix as opened", async () => {

@@ -54,11 +54,29 @@ class PlaylistJob(Base):
             unique=True,
             postgresql_where=text("status IN ('queued', 'running')"),
         ),
+        # A job targets exactly one of a club mix or a person-to-person mix
+        # (MysteryMixClub-ucsmr6.8.2), with the same one-active-job collapsing.
+        CheckConstraint(
+            "(mix_id IS NULL) <> (direct_mix_id IS NULL)", name="ck_playlist_jobs_one_target"
+        ),
+        Index(
+            "uq_playlist_jobs_active_direct_mix_provider",
+            "direct_mix_id",
+            "provider",
+            unique=True,
+            postgresql_where=text("status IN ('queued', 'running')"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    mix_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("mixes.id"), nullable=False, index=True
+    mix_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("mixes.id"), nullable=True, index=True
+    )
+    direct_mix_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("direct_mixes.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
     )
     provider: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(

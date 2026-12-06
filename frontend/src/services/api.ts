@@ -2217,6 +2217,11 @@ export type ExchangeMix = {
    *  song has a saved video (MysteryMixClub-ucsmr6.8.1). */
   youtube_playlist_url: string | null;
   youtube_track_count: number;
+  /** The unlisted Spotify playlist on the shared account
+   *  (MysteryMixClub-ucsmr6.8.2). Null status = nothing to show. */
+  spotify_status: "building" | "ready" | "failed" | null;
+  spotify_playlist_url: string | null;
+  spotify_track_count: number;
 };
 
 export type ExchangeSendState = {

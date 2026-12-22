@@ -35,6 +35,12 @@ API, so it is not API Data and is not subject to this window. Expiring it would
 also destroy the track's identity, since ``source_key`` is what a source-only
 submission has instead of an ISRC (MYS-201).
 
+**Pasted ids are excluded too** (ADR 0044). When a pasted YouTube link matches a
+catalog track, the track keeps the exact pasted video as its
+``youtube_video_id`` and is stamped ``youtube_video_id_origin = 'pasted'``. That
+id came from the user's URL, not from ``search.list``, so it is not API Data
+either. Only ``'pasted'`` is exempt: NULL is API-sourced or legacy and expires.
+
 **Ships dark.** Gated on ``YOUTUBE_RETENTION_SWEEP_ENABLED``, default off
 (MysteryMixClub-l4cv). With the flag unset the timer may fire and this exits
 without reading or writing a row, so the units are safe to install everywhere
@@ -81,6 +87,8 @@ async def expire_stale_youtube_ids(
                 Submission.youtube_lookup_attempted_at < cutoff,
                 # User-pasted identity, not API Data — see module docstring.
                 Submission.source_key.is_(None),
+                # Also user-pasted (ADR 0044). NULL is API-sourced or legacy.
+                Submission.youtube_video_id_origin.is_distinct_from("pasted"),
             )
         )
     )

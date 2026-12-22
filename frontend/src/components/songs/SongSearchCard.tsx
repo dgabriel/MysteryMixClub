@@ -602,6 +602,27 @@ function ResultView({
         </div>
       </div>
 
+      {/* A pasted YouTube video keeps its exact video, but Spotify and Apple are
+          matched by catalog search; when that match clearly disagrees with the
+          video, say so. Informational, so it stays body small-note type in
+          `muted-foreground` (6.01:1 on `card`) with the matched title and
+          artist lifted to `foreground`. No amber, no error colour, no callout
+          surface. It wraps rather than truncating: the video title is the
+          whole point of the note. */}
+      {song.catalog_match_uncertain && song.pasted_video_title ? (
+        <p className="mt-4 break-words text-meta leading-[1.6] text-muted-foreground">
+          matched on spotify and apple as <span className="text-foreground">{song.title}</span>
+          {song.artist ? (
+            <>
+              {" "}
+              by <span className="text-foreground">{song.artist}</span>
+            </>
+          ) : null}
+          . youtube plays the exact video you pasted: {song.pasted_video_title}
+          {/[.!?]$/.test(song.pasted_video_title) ? "" : "."}
+        </p>
+      ) : null}
+
       {available.length > 0 ? (
         <div className="mt-6">
           <span className="block font-mono text-mini uppercase tracking-mono-caps text-muted-foreground">

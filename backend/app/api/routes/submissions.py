@@ -92,6 +92,10 @@ class SubmissionCreate(WireModel):
     # Optional: omitted (or from an older client), the server resolves it as
     # before — this only removes the duplicate call, it is never required.
     youtube_video_id: YouTubeVideoId | None = None
+    # Echoed back from POST /songs/resolve alongside youtube_video_id: "pasted"
+    # when that id is the exact video in a URL the user pasted (ADR 0044). Only
+    # honored when youtube_video_id is present; anything else stores no origin.
+    youtube_video_id_origin: Literal["pasted"] | None = None
     note: Note | None = None
     participation_mode: Literal["playing", "vibing"] | None = None
 
@@ -195,6 +199,20 @@ async def _assemble_track(
     return platform_links, lookup.video_id, lookup.answered
 
 
+def _youtube_origin(payload: SubmissionCreate, yt: str | None) -> str | None:
+    """``"pasted"`` when the stored video id is the exact one the user pasted, else
+    None (ADR 0044). A pasted id is user-supplied rather than YouTube API Data, so
+    the retention sweep skips it (ADR 0016). A ``youtube:`` source_key's id came
+    straight from the pasted URL too."""
+    if yt is None:
+        return None
+    if payload.source_key is not None:
+        return "pasted"
+    if payload.youtube_video_id is not None and payload.youtube_video_id_origin == "pasted":
+        return "pasted"
+    return None
+
+
 def _apply_track(
     s: Submission,
     payload: SubmissionCreate,
@@ -216,6 +234,9 @@ def _apply_track(
         links = {**links, BANDCAMP_TRACK_ID_KEY: payload.bandcamp_track_id}
     s.platform_links = links
     s.youtube_video_id = yt
+    # Set on every write, so replacing a pasted song with a searched one clears
+    # the exemption rather than carrying it over to an API-sourced id.
+    s.youtube_video_id_origin = _youtube_origin(payload, yt)
     # Record the attempt only when YouTube actually answered (ADR 0015). A
     # source-only track is never looked up at all, and a quota/timeout failure
     # asked nothing — both stay "unattempted" so the backfill job picks them up.

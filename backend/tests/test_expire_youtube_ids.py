@@ -39,6 +39,7 @@ async def _add(
     source_key: str | None = None,
     platform_links: dict | None = None,
     title: str = "Marquee Moon",
+    origin: str | None = None,
 ) -> Submission:
     submission = Submission(
         mix_id=mix_id,
@@ -49,6 +50,7 @@ async def _add(
         artist="Television",
         platform_links=platform_links if platform_links is not None else dict(_WATCH_LINKS),
         youtube_video_id=video_id,
+        youtube_video_id_origin=origin,
         youtube_lookup_attempted_at=NOW - timedelta(days=age_days),
     )
     db_session.add(submission)
@@ -268,6 +270,88 @@ async def test_run_sweeps_when_the_flag_is_on(db_session, monkeypatch, capsys):
     assert "expired 1 cached YouTube video id(s)" in capsys.readouterr().out
     await db_session.refresh(sub)
     assert sub.youtube_video_id is None
+
+
+# --------------------------------------------------------------------------- #
+# Pasted ids are exempt (MysteryMixClub-vmlf, ADR 0044)
+# --------------------------------------------------------------------------- #
+
+
+async def test_pasted_origin_is_never_expired_but_its_null_neighbour_is(db_session):
+    organizer = await _seed_user(db_session, "o@example.com")
+    mix_ = await _seed_mix(db_session, organizer)
+    pasted = await _add(
+        db_session,
+        mix_.id,
+        organizer.id,
+        age_days=RETENTION_DAYS + 400,
+        title="Pasted",
+        origin="pasted",
+    )
+    api = await _add(
+        db_session, mix_.id, organizer.id, age_days=RETENTION_DAYS + 400, title="Searched"
+    )
+    pasted_id, api_id = pasted.id, api.id
+
+    assert await expire_stale_youtube_ids(db_session, now=NOW) == 1
+
+    db_session.expire_all()
+    kept = await db_session.get(Submission, pasted_id)
+    cleared = await db_session.get(Submission, api_id)
+    assert kept.youtube_video_id == "dQw4w9WgXcQ"
+    assert kept.youtube_video_id_origin == "pasted"
+    assert kept.youtube_lookup_attempted_at is not None
+    assert kept.platform_links == _WATCH_LINKS
+    assert cleared.youtube_video_id is None
+    assert cleared.youtube_lookup_attempted_at is None
+    assert "watch?v=" not in cleared.platform_links["youtube"]
+
+
+async def test_unknown_origin_value_still_expires(db_session):
+    # Only "pasted" is exempt; any other value is treated like NULL.
+    organizer = await _seed_user(db_session, "o@example.com")
+    mix_ = await _seed_mix(db_session, organizer)
+    sub = await _add(db_session, mix_.id, organizer.id, age_days=RETENTION_DAYS + 1, origin="api")
+
+    assert await expire_stale_youtube_ids(db_session, now=NOW) == 1
+    await db_session.refresh(sub)
+    assert sub.youtube_video_id is None
+
+
+async def test_run_with_flag_on_keeps_pasted_and_clears_null(db_session, monkeypatch, capsys):
+    organizer = await _seed_user(db_session, "o@example.com")
+    mix_ = await _seed_mix(db_session, organizer)
+    pasted = await _add(
+        db_session,
+        mix_.id,
+        organizer.id,
+        age_days=RETENTION_DAYS + 1,
+        title="Pasted",
+        origin="pasted",
+    )
+    api = await _add(db_session, mix_.id, organizer.id, age_days=RETENTION_DAYS + 1, title="API")
+    pasted_id, api_id = pasted.id, api.id
+
+    monkeypatch.setattr(expire_youtube_ids, "get_settings", lambda: _settings(enabled=True))
+
+    class _Factory:
+        def __call__(self):
+            return self
+
+        async def __aenter__(self):
+            return db_session
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(expire_youtube_ids, "async_session_factory", _Factory())
+
+    await expire_youtube_ids._run()
+
+    assert "expired 1 cached YouTube video id(s)" in capsys.readouterr().out
+    db_session.expire_all()
+    assert (await db_session.get(Submission, pasted_id)).youtube_video_id == "dQw4w9WgXcQ"
+    assert (await db_session.get(Submission, api_id)).youtube_video_id is None
 
 
 def test_flag_defaults_off():

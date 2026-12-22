@@ -131,7 +131,7 @@ function CloseIcon() {
 export function TopNav({ back }: TopNavProps) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const { status, isPlatformAdmin, logout } = useAuth();
+  const { status, isPlatformAdmin, logout, mixExchangeEnabled } = useAuth();
   const [loggingOut, setLoggingOut] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const authed = status === "authenticated";
@@ -207,8 +207,7 @@ export function TopNav({ back }: TopNavProps) {
   // Prefix match so a nested route (`/admin/metrics`) still lights its parent.
   // Guarded with a `/` so `/help` never matches a hypothetical `/helpdesk`.
   const isActive = (to: string) => pathname === to || pathname.startsWith(`${to}/`);
-  const navLinkClass = (to: string) =>
-    isActive(to) ? `${linkBase} text-accent` : linkClass;
+  const navLinkClass = (to: string) => (isActive(to) ? `${linkBase} text-accent` : linkClass);
 
   if (!authed) {
     return (
@@ -278,6 +277,15 @@ export function TopNav({ back }: TopNavProps) {
         <button type="button" onClick={() => navigate("/home")} className={navLinkClass("/home")}>
           my clubs
         </button>
+        {mixExchangeEnabled ? (
+          <button
+            type="button"
+            onClick={() => navigate("/exchange")}
+            className={navLinkClass("/exchange")}
+          >
+            mixes
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={() => navigate("/profile")}
@@ -347,6 +355,15 @@ export function TopNav({ back }: TopNavProps) {
             >
               my clubs
             </button>
+            {mixExchangeEnabled ? (
+              <button
+                type="button"
+                onClick={() => go("/exchange")}
+                className={`${navLinkClass("/exchange")} text-left`}
+              >
+                mixes
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => go("/profile")}

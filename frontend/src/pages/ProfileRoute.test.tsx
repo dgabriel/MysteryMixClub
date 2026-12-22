@@ -98,6 +98,7 @@ function setAuth(displayName: string | null = "Ada") {
     needsOnboarding: false,
     applyDisplayName,
     preferredService: null,
+    mixExchangeEnabled: false,
     tosAccepted: true,
     applyTosAccepted: vi.fn(),
   });

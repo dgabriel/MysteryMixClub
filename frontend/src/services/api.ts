@@ -98,6 +98,9 @@ async function nativeRefreshHeaders(): Promise<Record<string, string>> {
  *  sentinel. */
 export type UserProfile = {
   id: string;
+  /** Person-to-person mystery mixes feature flag (MysteryMixClub-ucsmr6).
+   *  Optional so older fixtures and servers read as off. */
+  mix_exchange_enabled?: boolean;
   display_name: string;
   email: string;
   preferred_service: string | null;
@@ -764,6 +767,9 @@ export type InvitePreview = {
    *  most relevant on an otherwise-expired link (MYS-181). Always false for
    *  a platform invite. */
   already_member: boolean;
+  /** Set when a club-less invite travels with a person-to-person mystery mix
+   *  (MysteryMixClub-ucsmr6): once signed in, open that mix instead of home. */
+  mix_id?: string | null;
 };
 
 /** Create a new club. Returns the created Club on 201. Only the provided
@@ -1036,6 +1042,19 @@ export type ResolvedSong = {
    *  on the track you just picked (MysteryMixClub-0rkm). Null when nothing
    *  resolved, in which case the youtube link is a search deep link. */
   youtube_video_id: string | null;
+  /** Where `youtube_video_id` came from (ADR 0044): "pasted" when it is the
+   *  exact video in a YouTube link the user pasted, "api" when a YouTube search
+   *  found it, null when there is no id. */
+  youtube_video_id_origin: "pasted" | "api" | null;
+  /** Display only, set when a pasted YouTube link matched a catalog track
+   *  (ADR 0044): the video's own title, and whether it clearly disagrees with
+   *  the catalog match. Uncertain means the titles or the parsed artist don't
+   *  contain one another after normalizing case, accents, punctuation and
+   *  "feat.", or the video title has a version word (cover, remix, live,
+   *  acoustic, sped up, slowed, instrumental, karaoke, nightcore, reverb,
+   *  mashup, bootleg, demo) the catalog title lacks. Never sent on submit. */
+  pasted_video_title?: string | null;
+  catalog_match_uncertain?: boolean;
 };
 
 /** A single search hit (GET /api/v1/songs/search). `resolve_url` is the platform
@@ -1324,6 +1343,10 @@ export type SubmissionInput = {
    *  resolves it again, which is the duplicate YouTube call this exists to
    *  avoid (MysteryMixClub-0rkm). */
   youtube_video_id?: string | null;
+  /** "pasted" when `youtube_video_id` is the exact video from a pasted link,
+   *  echoed from the resolve step so the server stores it as user-supplied
+   *  (ADR 0044); omitted otherwise. */
+  youtube_video_id_origin?: "pasted" | null;
   album?: string | null;
   album_art_url?: string | null;
   note?: string | null;
@@ -2173,3 +2196,180 @@ export async function adminMarkReportReviewed(reportId: string): Promise<AdminRe
 }
 
 export { ApiError };
+
+// --------------------------------------------------------------------------- //
+// Person-to-person mystery mixes (MysteryMixClub-ucsmr6). Behind the
+// MIX_EXCHANGE_ENABLED server flag; the client reads it from /users/me.
+// --------------------------------------------------------------------------- //
+
+export type ExchangePerson = { id: string; display_name: string };
+
+export type ExchangeTrack = {
+  position: number;
+  isrc: string | null;
+  source: "youtube" | "bandcamp" | null;
+  source_url: string | null;
+  title: string;
+  artist: string;
+  album: string | null;
+  album_art_url: string | null;
+  platform_links: Partial<Record<PlatformKey, string>>;
+  note: string | null;
+};
+
+export type ExchangeMix = {
+  id: string;
+  thread_id: string | null;
+  theme: string;
+  note: string | null;
+  sender: ExchangePerson;
+  recipient: ExchangePerson | null;
+  /** Only ever returned to the sender: the address they typed. */
+  recipient_email: string | null;
+  from_me: boolean;
+  opened_at: string | null;
+  created_at: string;
+  tracks: ExchangeTrack[];
+  /** Plays the whole mix in order on YouTube, no account needed. Null when no
+   *  song has a saved video (MysteryMixClub-ucsmr6.8.1). */
+  youtube_playlist_url: string | null;
+  youtube_track_count: number;
+  /** The unlisted Spotify playlist on the shared account
+   *  (MysteryMixClub-ucsmr6.8.2). Null status = nothing to show. */
+  spotify_status: "building" | "ready" | "failed" | null;
+  spotify_playlist_url: string | null;
+  spotify_track_count: number;
+  /** The viewer's own copy in their Apple Music library, or null if they
+   *  haven't built one (MysteryMixClub-ucsmr6.8.3). */
+  apple_playlist: ExchangeApplePlaylist | null;
+};
+
+/** `url` opens the exact playlist on desktop only; on mobile the page names
+ *  the playlist instead (MysteryMixClub-ap25). */
+export type ExchangeApplePlaylist = {
+  url: string;
+  name: string;
+  track_count: number;
+};
+
+export type ExchangeSendState = {
+  can_send: boolean;
+  reason: string | null;
+  message: string | null;
+};
+
+export type ExchangeThreadSummary = {
+  id: string;
+  other: ExchangePerson;
+  last_activity_at: string;
+  latest_theme: string | null;
+  unopened_count: number;
+  send: ExchangeSendState;
+};
+
+export type ExchangePendingInvite = {
+  mix_id: string;
+  recipient_email: string;
+  theme: string;
+  created_at: string;
+};
+
+export type ExchangeInbox = { threads: ExchangeThreadSummary[]; pending: ExchangePendingInvite[] };
+
+export type ExchangeMixSummary = {
+  id: string;
+  theme: string;
+  note: string | null;
+  from_me: boolean;
+  opened_at: string | null;
+  created_at: string;
+  track_count: number;
+};
+
+export type ExchangeSharedSong = {
+  mix_id: string;
+  mix_theme: string;
+  from_me: boolean;
+  sent_at: string;
+  track: ExchangeTrack;
+};
+
+export type ExchangeThread = {
+  id: string;
+  other: ExchangePerson;
+  mixes: ExchangeMixSummary[];
+  shared_songs: ExchangeSharedSong[];
+  send: ExchangeSendState;
+};
+
+export type ExchangeCanSend = ExchangeSendState & {
+  is_member: boolean;
+  display_name: string | null;
+};
+
+/** A song in a mix being composed: a resolved song plus its optional note. */
+export type ExchangeTrackInput = Omit<SubmissionInput, "participation_mode">;
+
+/** Exactly one recipient: an address (anyone), or a thread you are in (a
+ *  reply; the thread API never exposes the other person's address). */
+export type SendMixInput = {
+  recipient_email?: string;
+  thread_id?: string;
+  theme: string;
+  note?: string | null;
+  tracks: ExchangeTrackInput[];
+};
+
+async function exchangeJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await authenticatedRequest(`/api/v1/exchange${path}`, init);
+  if (!res.ok) {
+    throw new ApiError(res.status, await readErrorMessage(res));
+  }
+  return (await res.json()) as T;
+}
+
+export function getExchangeInbox(): Promise<ExchangeInbox> {
+  return exchangeJson<ExchangeInbox>("/threads");
+}
+
+export function getExchangeThread(threadId: string): Promise<ExchangeThread> {
+  return exchangeJson<ExchangeThread>(`/threads/${threadId}`);
+}
+
+export function getExchangeMix(mixId: string): Promise<ExchangeMix> {
+  return exchangeJson<ExchangeMix>(`/mixes/${mixId}`);
+}
+
+/** Mark a received mix as opened ("seen"). Idempotent; no-op for the sender. */
+export function openExchangeMix(mixId: string): Promise<ExchangeMix> {
+  return exchangeJson<ExchangeMix>(`/mixes/${mixId}/open`, { method: "POST" });
+}
+
+/** Build the mix into the caller's own Apple Music library. A 401 means
+ *  Apple's sign-in expired; a 422 means Apple has none of the songs. */
+export function buildExchangeApplePlaylist(
+  mixId: string,
+  musicUserToken: string,
+): Promise<ExchangeApplePlaylist> {
+  return exchangeJson<ExchangeApplePlaylist>(`/mixes/${mixId}/apple-playlist`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ music_user_token: musicUserToken }),
+  });
+}
+
+export function checkCanSendMix(email: string): Promise<ExchangeCanSend> {
+  return exchangeJson<ExchangeCanSend>(`/can-send?email=${encodeURIComponent(email)}`);
+}
+
+/** Send a mix. A rule that says no comes back as a 409 ApiError whose message
+ *  is ready to show. */
+export function sendExchangeMix(
+  input: SendMixInput,
+): Promise<{ mix: ExchangeMix; invited: boolean }> {
+  return exchangeJson<{ mix: ExchangeMix; invited: boolean }>("/mixes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}

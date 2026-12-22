@@ -23,7 +23,8 @@ from app.models.club_member import ClubMember
 from app.models.user import User
 
 # The exact key set the preview response must return.
-_PREVIEW_KEYS = {"club_id", "club_name", "member_count", "already_member"}
+# mix_id: set when a club-less invite travels with a mystery mix (MysteryMixClub-ucsmr6).
+_PREVIEW_KEYS = {"club_id", "club_name", "member_count", "already_member", "mix_id"}
 
 # The full club object key set, matching POST /clubs.
 _CLUB_KEYS = {

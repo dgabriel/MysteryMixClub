@@ -15,9 +15,12 @@ keyless. So every path funnels through Deezer:
   trackName + artistName (no ISRC) → Deezer-search for the canonical identity.
 * Spotify (``open.spotify.com/track/{id}``) — oEmbed gives the track title only
   (no artist) → Deezer-search the title. Weakest path; expected.
-* YouTube (``youtube.com/watch``, ``youtu.be``, ``music.youtube.com``) — oEmbed
+* YouTube (``youtube.com/watch``, ``/shorts/``, ``/live/``, ``/embed/``,
+  ``youtu.be``, ``music.youtube.com``, ``youtube-nocookie.com/embed/``) — oEmbed
   gives a noisy "Artist - Title (Official Video)" string + author → cleaned →
-  Deezer-search.
+  Deezer-search. The catalog hit supplies the identity, but the pasted video id
+  rides along as the track's YouTube video (ADR 0044). A URL with no video id
+  (playlist, channel, handle) is rejected before any lookup.
 * Bandcamp (``{artist}.bandcamp.com/track/{slug}``) — no oEmbed and no public
   API, but track pages carry OpenGraph meta: ``og:title`` is reliably
   "Track Title, by Artist Name" → split → Deezer-search.
@@ -31,6 +34,7 @@ from __future__ import annotations
 
 import html
 import re
+import unicodedata
 from collections.abc import Callable
 from typing import Literal
 from urllib.parse import parse_qs, quote, urljoin, urlparse
@@ -92,6 +96,18 @@ class ResolvedSong(BaseModel):
     # halving calls per song doubles the ceiling. None when nothing resolved
     # (the youtube link is then a search deep link, not a watch URL).
     youtube_video_id: str | None = None
+    # Where youtube_video_id came from (ADR 0044): "pasted" when it is the exact
+    # video in the URL the user pasted (a catalog hit or a source-only YouTube
+    # track), "api" when the YouTube Data API's search.list found it, None when
+    # there is no id. Echoed back on submit so a pasted id is stored as
+    # user-supplied, outside ADR 0016's 30-day window for API Data.
+    youtube_video_id_origin: Literal["pasted", "api"] | None = None
+    # Display only, never persisted or sent on submit (ADR 0044). Set on a pasted
+    # YouTube link that matched a catalog track: the video's own title, and
+    # whether that video and the catalog match clearly disagree (a cover, remix
+    # or different song), so the UI can say what it matched on Spotify/Apple.
+    pasted_video_title: str | None = None
+    catalog_match_uncertain: bool = False
 
 
 class SongIdentity(BaseModel):
@@ -116,6 +132,16 @@ class SongIdentity(BaseModel):
     # both catalog-hit and source-only Bandcamp resolves, for the embedded player
     # (MYS-204). None for every non-Bandcamp resolve. Best-effort.
     bandcamp_track_id: str | None = None
+    # The exact video id from a pasted YouTube URL whose catalog search hit
+    # (ADR 0044). The catalog identity still drives Spotify/Apple, but this, not a
+    # search.list guess, is the track's YouTube video. None for every other
+    # resolve, including a source-only YouTube one (its id is in source_key).
+    pasted_youtube_video_id: str | None = None
+    # Display only, alongside pasted_youtube_video_id (ADR 0044): the pasted
+    # video's raw oEmbed title, and whether it clearly disagrees with the catalog
+    # match (see :func:`catalog_match_uncertain`).
+    pasted_video_title: str | None = None
+    catalog_match_uncertain: bool = False
 
 
 # --------------------------------------------------------------------------- #
@@ -328,6 +354,99 @@ def _channel_artist(author: str | None) -> str | None:
     if not author:
         return None
     return author.strip() or None
+
+
+# A trailing featured-artist segment, bracketed or bare: "Song (feat. X)",
+# "Song ft. X", "Artist featuring X". Needs whitespace or a bracket before it so
+# a word merely ending in "ft" ("Left") is untouched.
+_FEATURING = re.compile(r"(?:^|[\s(\[])(?:feat\.?|ft\.?|featuring)\s.*$", re.IGNORECASE)
+
+
+# Words that mark a video as a different version of a song. Matched as whole
+# words in the raw video title, and only when the catalog title lacks them, so
+# "Live Forever" against the catalog's "Live Forever" stays quiet. Cleanup words
+# like "official", "video", "lyrics" and "remastered" are deliberately absent.
+_VERSION_MARKERS = (
+    "cover",
+    "remix",
+    "live",
+    "acoustic",
+    "sped up",
+    "slowed",
+    "instrumental",
+    "karaoke",
+    "nightcore",
+    "reverb",
+    "mashup",
+    "bootleg",
+    "demo",
+)
+
+
+def _match_key(text: str, *, drop_featuring: bool = True) -> str:
+    """Normalize a title or artist for a loose agreement check: drop a trailing
+    featured-artist segment (unless ``drop_featuring`` is False), strip accents
+    (NFKD), casefold, keep only letters, digits and spaces, and collapse
+    whitespace."""
+    if drop_featuring:
+        text = _FEATURING.sub("", text)
+    decomposed = unicodedata.normalize("NFKD", text)
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
+    kept = "".join(ch if ch.isalnum() or ch.isspace() else " " for ch in stripped)
+    return " ".join(kept.split())
+
+
+def _loosely_agree(a: str, b: str) -> bool:
+    """Whether one normalized value contains the other, on whole words, so
+    "Love" doesn't agree with "Glove". An empty side gives no signal and agrees."""
+    left, right = _match_key(a), _match_key(b)
+    if not left or not right:
+        return True
+    return f" {left} " in f" {right} " or f" {right} " in f" {left} "
+
+
+def _version_markers(text: str) -> set[str]:
+    """The version-marker words present in ``text``, as whole words. The
+    featured-artist segment is kept, so a "[Remix]" after a "(feat. X)" still
+    counts."""
+    padded = f" {_match_key(text, drop_featuring=False)} "
+    return {marker for marker in _VERSION_MARKERS if f" {marker} " in padded}
+
+
+def catalog_match_uncertain(
+    search_title: str,
+    search_artist: str | None,
+    catalog_title: str,
+    catalog_artist: str | None,
+    *,
+    raw_title: str | None = None,
+) -> bool:
+    """Whether a pasted YouTube video and its catalog match clearly disagree.
+
+    Pure, for display only (ADR 0044). True when any of these holds:
+
+    * the cleaned search title and the catalog title don't contain one another
+      on whole words, after normalizing case, accents, punctuation and a
+      trailing "feat." segment;
+    * an artist was parsed from the video and it and the catalog artist don't
+      contain one another, normalized the same way;
+    * ``raw_title``, the video's unescaped title before cleanup, carries a
+      version-marker word (cover, remix, live, acoustic, sped up, slowed,
+      instrumental, karaoke, nightcore, reverb, mashup, bootleg, demo) that the
+      catalog title lacks. This catches the bracketed "(Acoustic Cover)" or
+      "(X Remix)" that title cleanup strips before the search.
+
+    "(Official Video)", "(Lyrics)" and "(Remastered)" are not markers and never
+    trip it. A same-artist alternate version whose title carries no marker word
+    is not caught.
+    """
+    if not _loosely_agree(search_title, catalog_title):
+        return True
+    if raw_title is not None and _version_markers(raw_title) - _version_markers(catalog_title):
+        return True
+    if search_artist is None or not catalog_artist:
+        return False
+    return not _loosely_agree(search_artist, catalog_artist)
 
 
 class LinkResolver:
@@ -549,11 +668,21 @@ class LinkResolver:
             raise SongNotFoundError("Spotify track not found")
         return await self._identify_via_deezer_search(title, None)
 
-    async def _resolve_youtube(self, url: str) -> SongIdentity:
-        data = await self._get_json(_YOUTUBE_OEMBED, {"url": url, "format": "json"})
-        title = data.get("title")
+    async def _resolve_youtube(self, url: str, video_id: str) -> SongIdentity:
+        # oEmbed is asked about the canonical watch URL rather than the pasted one,
+        # so a shorts/live/embed or youtube-nocookie paste is identified the same
+        # way as a plain watch link.
+        data = await self._get_json(
+            _YOUTUBE_OEMBED,
+            {"url": f"https://www.youtube.com/watch?v={video_id}", "format": "json"},
+        )
+        # oEmbed can return HTML entities ("Rock &amp; Roll"). Unescape once, up
+        # front, so the catalog search, the mismatch check and every display title
+        # see the real characters rather than a stray "amp" word.
+        title = html.unescape(data.get("title") or "").strip()
         if not title:
             raise SongNotFoundError("YouTube video not found")
+        author_name = html.unescape(data.get("author_name") or "").strip() or None
         cleaned = _clean_title(title)
         # VEVO/official uploads title as "Artist - Title" — split that, since the
         # channel name is an unreliable artist hint. "Artist - Topic" auto-channels
@@ -564,10 +693,25 @@ class LinkResolver:
             search_artist: str | None = artist_part or None
         else:
             search_title = cleaned
-            search_artist = _topic_artist(data.get("author_name"))
+            search_artist = _topic_artist(author_name)
         identity = await self._search_deezer_identity(search_title, search_artist)
         if identity is not None:
-            return identity
+            # Catalog hit keeps the canonical identity, plus the video the user
+            # actually pasted: the top search hit may be a different upload, and
+            # the track's YouTube link must never be a guess (ADR 0044).
+            return identity.model_copy(
+                update={
+                    "pasted_youtube_video_id": video_id,
+                    "pasted_video_title": title,
+                    "catalog_match_uncertain": catalog_match_uncertain(
+                        search_title,
+                        search_artist,
+                        identity.title,
+                        identity.artist,
+                        raw_title=title,
+                    ),
+                }
+            )
         # No catalog match: fall back to a source-only identity keyed on the exact
         # video id — the link is exact, so no fuzzy guess is ever substituted.
         #
@@ -579,7 +723,7 @@ class LinkResolver:
         # artist="DonMcLeanVEVO" would turn today's catalog hits into misses, which
         # is why `_topic_artist` refuses to guess from channel names in the first
         # place. Display only, and only once catalog matching has already failed.
-        display_artist = search_artist or _channel_artist(data.get("author_name"))
+        display_artist = search_artist or _channel_artist(author_name)
         return self._youtube_source_identity(
             url, search_title, display_artist, data.get("thumbnail_url")
         )
@@ -685,8 +829,14 @@ class LinkResolver:
                 raise InvalidSongURLError("not a Spotify track URL")
             return await self._resolve_spotify(url)
 
-        if host in ("youtube.com", "music.youtube.com", "m.youtube.com", "youtu.be"):
-            return await self._resolve_youtube(url)
+        if host in _YOUTUBE_HOSTS:
+            video_id = _youtube_video_id_from_url(url)
+            if video_id is None:
+                # A playlist, channel, @handle or bare home page names no single
+                # video. Rejected before oEmbed so a playlist's title is never
+                # searched as though it were a song (ADR 0044).
+                raise InvalidSongURLError("not a YouTube video URL")
+            return await self._resolve_youtube(url, video_id)
 
         if _is_bandcamp_host(host):
             if "/track/" not in path:
@@ -731,6 +881,11 @@ def _spotify_track_id(path: str) -> str | None:
 # YouTube ids are exactly 11 URL-safe-base64 chars; anything else is not a video
 # id we can build a stable source_key from.
 _YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_YOUTUBE_HOSTS = frozenset(
+    {"youtube.com", "music.youtube.com", "m.youtube.com", "youtu.be", "youtube-nocookie.com"}
+)
+# Path forms that carry the id as the segment after the prefix, rather than in ?v=.
+_YOUTUBE_ID_PATH_PREFIXES = ("shorts", "live", "embed")
 # Bandcamp source-only slugs: lowercase alphanumerics + hyphens, no leading
 # hyphen — matching the subdomain and track-path forms and the source_key regex.
 _BANDCAMP_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -739,14 +894,26 @@ _BANDCAMP_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 def _youtube_video_id_from_url(url: str) -> str | None:
     """Extract the 11-char video id from a YouTube URL, or None.
 
-    Handles ``youtu.be/<id>`` (id in the path) and the ``watch?v=<id>`` form on
-    youtube.com / music.youtube.com / m.youtube.com."""
+    Handles ``youtu.be/<id>``, the ``watch?v=<id>`` form, and the
+    ``/shorts/<id>``, ``/live/<id>`` and ``/embed/<id>`` paths on youtube.com /
+    music.youtube.com / m.youtube.com, plus ``youtube-nocookie.com/embed/<id>``.
+    Anything else (a playlist, ``/embed/videoseries``, channel, @handle) names
+    no single video."""
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower().removeprefix("www.")
+    segments = [part for part in parsed.path.split("/") if part]
     if host == "youtu.be":
-        candidate = parsed.path.lstrip("/").split("/", 1)[0]
+        candidate = segments[0] if segments else ""
+    elif host == "youtube-nocookie.com":
+        candidate = segments[1] if len(segments) >= 2 and segments[0] == "embed" else ""
+    elif len(segments) >= 2 and segments[0] in _YOUTUBE_ID_PATH_PREFIXES:
+        candidate = segments[1]
     else:
         candidate = (parse_qs(parsed.query).get("v") or [""])[0]
+    # "/embed/videoseries?list=..." embeds a playlist; the segment happens to be
+    # 11 id-safe characters, so it would otherwise pass for a video id.
+    if candidate == "videoseries":
+        return None
     return candidate if _YOUTUBE_ID_RE.match(candidate) else None
 
 

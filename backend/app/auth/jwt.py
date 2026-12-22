@@ -316,3 +316,28 @@ def decode_unsubscribe_token(token: str) -> uuid.UUID:
         return uuid.UUID(sub)
     except ValueError as exc:
         raise JWTError("subject claim is not a valid user id") from exc
+
+
+def create_mix_unsubscribe_token(email: str) -> str:
+    """Signed, non-expiring token for opting an ADDRESS out of all mystery-mix
+    email (MysteryMixClub-ucsmr6). Keyed by address, not account, because a
+    mix can reach someone who has no account yet. Same reasoning as
+    :func:`create_unsubscribe_token`: the link must keep working in an old
+    email, the only thing it authorizes is that address's own opt-out, and the
+    distinct ``purpose`` stops it being swapped with any other token."""
+    claims = {"sub": email.strip().lower(), "purpose": "mix_unsubscribe"}
+    return jwt.encode(claims, get_settings().secret_key, algorithm=_ALGORITHM)
+
+
+def decode_mix_unsubscribe_token(token: str) -> str:
+    """Verify a mix-unsubscribe token and return the address it names.
+
+    Raises ``jose.JWTError`` on any failure, including a ``purpose`` that is not
+    ``"mix_unsubscribe"``."""
+    claims = jwt.decode(token, get_settings().secret_key, algorithms=[_ALGORITHM])
+    if claims.get("purpose") != "mix_unsubscribe":
+        raise JWTError("token purpose mismatch")
+    sub = claims.get("sub")
+    if not isinstance(sub, str) or "@" not in sub:
+        raise JWTError("missing or invalid subject claim")
+    return sub

@@ -1090,3 +1090,445 @@ async def test_source_only_ignores_a_supplied_video_id(session_factory, db_sessi
     db_session.expire_all()
     stored = await db_session.scalar(select(Submission).where(Submission.mix_id == mix_id))
     assert stored.youtube_video_id == "dQw4w9WgXcQ"  # from source_key, not the payload
+
+
+# --------------------------------------------------------------------------- #
+# youtube_video_id_origin (MysteryMixClub-vmlf, ADR 0044)
+# --------------------------------------------------------------------------- #
+#
+# "pasted" marks an id taken from a URL the player pasted: user-supplied, so the
+# 30-day retention sweep (ADR 0016) leaves it alone. It is written on every
+# submit and every replace, so it never carries over onto an API-sourced id.
+
+
+async def _stored(db_session, mix_id) -> Submission:
+    db_session.expire_all()
+    return await db_session.scalar(select(Submission).where(Submission.mix_id == mix_id))
+
+
+async def test_submit_pasted_origin_is_persisted_and_stamped(session_factory, db_session):
+    organizer = await _seed_user(db_session, "o@example.com")
+    mix_ = await _seed_club_with_mix(db_session, organizer)
+    mix_id = mix_.id
+    org_id = organizer.id
+    youtube = _CountingYouTube(video_id="SHOULDNOTASK")
+
+    async with _build_client(session_factory, youtube=youtube) as client:
+        resp = await client.post(
+            _sub_url(mix_id),
+            json=_body(youtube_video_id="PRpiBpDy7MQ", youtube_video_id_origin="pasted"),
+            headers=_auth(org_id),
+        )
+
+    assert resp.status_code == 201, resp.text
+    assert youtube.calls == []
+    stored = await _stored(db_session, mix_id)
+    assert stored.youtube_video_id == "PRpiBpDy7MQ"
+    assert stored.youtube_video_id_origin == "pasted"
+    assert stored.youtube_lookup_attempted_at is not None
+
+
+async def test_submit_without_origin_persists_null(session_factory, db_session):
+    organizer = await _seed_user(db_session, "o@example.com")
+    mix_ = await _seed_club_with_mix(db_session, organizer)
+    mix_id = mix_.id
+    org_id = organizer.id
+
+    async with _build_client(session_factory, youtube=_CountingYouTube()) as client:
+        resp = await client.post(
+            _sub_url(mix_id),
+            json=_body(youtube_video_id="dQw4w9WgXcQ"),
+            headers=_auth(org_id),
+        )
+
+    assert resp.status_code == 201, resp.text
+    stored = await _stored(db_session, mix_id)
+    assert stored.youtube_video_id == "dQw4w9WgXcQ"
+    assert stored.youtube_video_id_origin is None
+
+
+async def test_submit_explicit_null_origin_persists_null(session_factory, db_session):
+    organizer = await _seed_user(db_session, "o@example.com")
+    mix_ = await _seed_club_with_mix(db_session, organizer)
+    mix_id = mix_.id
+    org_id = organizer.id
+
+    async with _build_client(session_factory, youtube=_CountingYouTube()) as client:
+        resp = await client.post(
+            _sub_url(mix_id),
+            json=_body(youtube_video_id="dQw4w9WgXcQ", youtube_video_id_origin=None),
+            headers=_auth(org_id),
+        )
+
+    assert resp.status_code == 201, resp.text
+    assert (await _stored(db_session, mix_id)).youtube_video_id_origin is None
+
+
+@pytest.mark.parametrize("bad_origin", ["api", "PASTED", "", "user", 1, True])
+async def test_submit_rejects_any_origin_but_pasted(session_factory, db_session, bad_origin):
+    # Only "pasted" can be asserted by a client; "api" in particular is a
+    # server-side value from /songs/resolve and is never accepted on submit.
+    organizer = await _seed_user(db_session, "o@example.com")
+    mix_ = await _seed_club_with_mix(db_session, organizer)
+    mix_id = mix_.id
+    org_id = organizer.id
+
+    async with _build_client(session_factory, youtube=_CountingYouTube()) as client:
+        resp = await client.post(
+            _sub_url(mix_id),
+            json=_body(youtube_video_id="dQw4w9WgXcQ", youtube_video_id_origin=bad_origin),
+            headers=_auth(org_id),
+        )
+
+    assert resp.status_code == 422, resp.text
+    count = await db_session.scalar(
+        select(func.count()).select_from(Submission).where(Submission.mix_id == mix_id)
+    )
+    assert count == 0
+
+
+async def test_origin_without_a_video_id_is_not_persisted_as_pasted(session_factory, db_session):
+    # No id to vouch for: the server resolves its own via search.list, and that
+    # API-sourced id must stay subject to the retention sweep.
+    organizer = await _seed_user(db_session, "o@example.com")
+    mix_ = await _seed_club_with_mix(db_session, organizer)
+    mix_id = mix_.id
+    org_id = organizer.id
+    youtube = _CountingYouTube(video_id="RESOLVED123")
+
+    async with _build_client(session_factory, youtube=youtube) as client:
+        resp = await client.post(
+            _sub_url(mix_id),
+            json=_body(youtube_video_id_origin="pasted"),
+            headers=_auth(org_id),
+        )
+
+    assert resp.status_code == 201, resp.text
+    assert youtube.calls == [("bad guy", "Billie Eilish")]
+    stored = await _stored(db_session, mix_id)
+    assert stored.youtube_video_id == "RESOLVED123"
+    assert stored.youtube_video_id_origin is None
+
+
+async def test_origin_without_a_video_id_and_no_match_stores_nothing(session_factory, db_session):
+    organizer = await _seed_user(db_session, "o@example.com")
+    mix_ = await _seed_club_with_mix(db_session, organizer)
+    mix_id = mix_.id
+    org_id = organizer.id
+
+    async with _build_client(session_factory, youtube=_CountingYouTube(None)) as client:
+        resp = await client.post(
+            _sub_url(mix_id),
+            json=_body(youtube_video_id_origin="pasted"),
+            headers=_auth(org_id),
+        )
+
+    assert resp.status_code == 201, resp.text
+    stored = await _stored(db_session, mix_id)
+    assert stored.youtube_video_id is None
+    assert stored.youtube_video_id_origin is None
+
+
+async def test_youtube_source_only_is_stored_as_pasted(session_factory, db_session):
+    organizer = await _seed_user(db_session, "o@example.com")
+    mix_ = await _seed_club_with_mix(db_session, organizer)
+    mix_id = mix_.id
+    org_id = organizer.id
+    async with _build_client(
+        session_factory, assembler=_no_http_assembler(), youtube=_BoomYouTube()
+    ) as client:
+        resp = await client.post(
+            _sub_url(mix_id), json=_source_body("youtube:PRpiBpDy7MQ"), headers=_auth(org_id)
+        )
+    assert resp.status_code == 201, resp.text
+    stored = await _stored(db_session, mix_id)
+    assert stored.youtube_video_id == "PRpiBpDy7MQ"
+    assert stored.youtube_video_id_origin == "pasted"
+
+
+async def test_bandcamp_source_only_has_no_origin(session_factory, db_session):
+    organizer = await _seed_user(db_session, "o@example.com")
+    mix_ = await _seed_club_with_mix(db_session, organizer)
+    mix_id = mix_.id
+    org_id = organizer.id
+    async with _build_client(
+        session_factory, assembler=_no_http_assembler(), youtube=_BoomYouTube()
+    ) as client:
+        resp = await client.post(
+            _sub_url(mix_id),
+            json=_source_body("bandcamp:coolband/song-title", youtube_video_id_origin="pasted"),
+            headers=_auth(org_id),
+        )
+    assert resp.status_code == 201, resp.text
+    stored = await _stored(db_session, mix_id)
+    assert stored.youtube_video_id is None
+    assert stored.youtube_video_id_origin is None
+
+
+async def _submit_pasted(session_factory, mix_id, org_id) -> str:
+    async with _build_client(session_factory, youtube=_CountingYouTube()) as client:
+        first = await client.post(
+            _sub_url(mix_id),
+            json=_body(youtube_video_id="PRpiBpDy7MQ", youtube_video_id_origin="pasted"),
+            headers=_auth(org_id),
+        )
+    assert first.status_code == 201, first.text
+    return first.json()["id"]
+
+
+async def test_edit_to_a_searched_song_clears_the_pasted_origin(session_factory, db_session):
+    organizer = await _seed_user(db_session, "o@example.com")
+    mix_ = await _seed_club_with_mix(db_session, organizer)
+    mix_id = mix_.id
+    org_id = organizer.id
+    sid = await _submit_pasted(session_factory, mix_id, org_id)
+    assert (await _stored(db_session, mix_id)).youtube_video_id_origin == "pasted"
+
+    # The new pick came from search: /songs/resolve gave an "api" id, which the
+    # client echoes without an origin.
+    async with _build_client(session_factory, youtube=_CountingYouTube()) as client:
+        edited = await client.patch(
+            f"{_sub_url(mix_id)}/{sid}",
+            json=_body(title="new pick", youtube_video_id="aBcDeFgHiJk"),
+            headers=_auth(org_id),
+        )
+
+    assert edited.status_code == 200, edited.text
+    stored = await _stored(db_session, mix_id)
+    assert stored.youtube_video_id == "aBcDeFgHiJk"
+    assert stored.youtube_video_id_origin is None
+
+
+async def test_edit_to_a_server_resolved_song_clears_the_pasted_origin(session_factory, db_session):
+    organizer = await _seed_user(db_session, "o@example.com")
+    mix_ = await _seed_club_with_mix(db_session, organizer)
+    mix_id = mix_.id
+    org_id = organizer.id
+    sid = await _submit_pasted(session_factory, mix_id, org_id)
+
+    async with _build_client(session_factory, youtube=_CountingYouTube("RESOLVED123")) as client:
+        edited = await client.patch(
+            f"{_sub_url(mix_id)}/{sid}",
+            json=_body(title="new pick"),
+            headers=_auth(org_id),
+        )
+
+    assert edited.status_code == 200, edited.text
+    stored = await _stored(db_session, mix_id)
+    assert stored.youtube_video_id == "RESOLVED123"
+    assert stored.youtube_video_id_origin is None
+
+
+async def test_edit_to_a_pasted_song_sets_the_origin(session_factory, db_session):
+    organizer = await _seed_user(db_session, "o@example.com")
+    mix_ = await _seed_club_with_mix(db_session, organizer)
+    mix_id = mix_.id
+    org_id = organizer.id
+    async with _build_client(session_factory, youtube=_CountingYouTube("FIRST123456")) as client:
+        first = await client.post(_sub_url(mix_id), json=_body(), headers=_auth(org_id))
+        sid = first.json()["id"]
+    assert (await _stored(db_session, mix_id)).youtube_video_id_origin is None
+
+    async with _build_client(session_factory, youtube=_CountingYouTube()) as client:
+        edited = await client.patch(
+            f"{_sub_url(mix_id)}/{sid}",
+            json=_body(
+                title="new pick", youtube_video_id="aBcDeFgHiJk", youtube_video_id_origin="pasted"
+            ),
+            headers=_auth(org_id),
+        )
+
+    assert edited.status_code == 200, edited.text
+    stored = await _stored(db_session, mix_id)
+    assert stored.youtube_video_id == "aBcDeFgHiJk"
+    assert stored.youtube_video_id_origin == "pasted"
+
+
+async def test_edit_rejects_api_origin(session_factory, db_session):
+    organizer = await _seed_user(db_session, "o@example.com")
+    mix_ = await _seed_club_with_mix(db_session, organizer)
+    mix_id = mix_.id
+    org_id = organizer.id
+    sid = await _submit_pasted(session_factory, mix_id, org_id)
+
+    async with _build_client(session_factory, youtube=_CountingYouTube()) as client:
+        edited = await client.patch(
+            f"{_sub_url(mix_id)}/{sid}",
+            json=_body(youtube_video_id="aBcDeFgHiJk", youtube_video_id_origin="api"),
+            headers=_auth(org_id),
+        )
+
+    assert edited.status_code == 422, edited.text
+    stored = await _stored(db_session, mix_id)
+    assert stored.youtube_video_id == "PRpiBpDy7MQ"  # untouched
+    assert stored.youtube_video_id_origin == "pasted"
+
+
+# --------------------------------------------------------------------------- #
+# End to end: pasted YouTube link -> resolve -> submit -> sweep -> backfill
+# (MysteryMixClub-vmlf, ADR 0044)
+# --------------------------------------------------------------------------- #
+
+
+class _NoSearchYouTube:
+    """Fails the test if any YouTube Data API lookup is attempted, anywhere."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def resolve(self, title, artist=None):
+        self.calls.append(title)
+        raise AssertionError("no YouTube search may run for a pasted video")
+
+    async def video_id_for(self, title, artist=None) -> str | None:
+        self.calls.append(title)
+        raise AssertionError("no YouTube search may run for a pasted video")
+
+
+class _WatchLinkAssembler:
+    """Builds exact watch links from the id it's handed, like the real assembler,
+    and records which id that was."""
+
+    def __init__(self) -> None:
+        self.video_ids: list[str | None] = []
+
+    async def assemble(
+        self, title, artist=None, isrc=None, *, youtube_video_id=None, fuzzy=True
+    ) -> dict[str, str]:
+        self.video_ids.append(youtube_video_id)
+        links = {"deezer": "https://www.deezer.com/track/3156285"}
+        if youtube_video_id:
+            links["youtube"] = f"https://www.youtube.com/watch?v={youtube_video_id}"
+            links["youtubeMusic"] = f"https://music.youtube.com/watch?v={youtube_video_id}"
+        return links
+
+
+def _pasted_link_resolver():
+    from app.services.link_resolver import LinkResolver
+
+    hit = {
+        "data": [
+            {
+                "id": 3156285,
+                "title": "American Pie",
+                "isrc": "USEM38600088",
+                "artist": {"name": "Don McLean"},
+                "album": {"title": "American Pie", "cover_medium": "https://img/d.jpg"},
+                "link": "https://www.deezer.com/track/3156285",
+            }
+        ],
+        "total": 1,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "www.youtube.com" and request.url.path.startswith("/oembed"):
+            return httpx.Response(200, json={"title": "Don McLean - American Pie (Official Video)"})
+        if request.url.host == "api.deezer.com" and request.url.path.startswith("/search"):
+            return httpx.Response(200, json=hit)
+        raise AssertionError(f"unexpected request to {request.url}")
+
+    return LinkResolver(
+        client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+
+
+async def test_pasted_video_survives_submit_sweep_and_backfill(
+    session_factory, db_session, monkeypatch
+):
+    from datetime import datetime, timedelta, timezone
+
+    from app.config import Settings
+    from app.jobs import expire_youtube_ids
+    from app.jobs.expire_youtube_ids import RETENTION_DAYS
+    from app.services.link_resolver import get_link_resolver
+    from app.services.youtube_backfill import BackfillResult, backfill_mix, has_pending
+
+    pasted_id = "PRpiBpDy7MQ"
+    organizer = await _seed_user(db_session, "o@example.com")
+    mix_ = await _seed_club_with_mix(db_session, organizer)
+    mix_id, org_id = mix_.id, organizer.id
+
+    youtube = _NoSearchYouTube()
+    assembler = _WatchLinkAssembler()
+    app = create_app()
+
+    async def override_db() -> AsyncGenerator[AsyncSession, None]:
+        async with session_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_link_resolver] = _pasted_link_resolver
+    app.dependency_overrides[get_link_assembler] = lambda: assembler
+    app.dependency_overrides[get_youtube_resolver] = lambda: youtube
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # 1. Resolve the pasted link (a /shorts/ form, to prove canonicalization).
+        resolved = await client.post(
+            "/api/v1/songs/resolve",
+            json={"url": f"https://www.youtube.com/shorts/{pasted_id}"},
+            headers=_auth(org_id),
+        )
+        assert resolved.status_code == 200, resolved.text
+        song = resolved.json()
+        assert song["isrc"] == "USEM38600088"
+        assert song["youtube_video_id"] == pasted_id
+        assert song["youtube_video_id_origin"] == "pasted"
+
+        # 2. Submit, echoing the id and origin exactly as the frontend does.
+        submitted = await client.post(
+            _sub_url(mix_id),
+            json={
+                "isrc": song["isrc"],
+                "title": song["title"],
+                "artist": song["artist"],
+                "youtube_video_id": song["youtube_video_id"],
+                "youtube_video_id_origin": song["youtube_video_id_origin"],
+            },
+            headers=_auth(org_id),
+        )
+        assert submitted.status_code == 201, submitted.text
+
+    stored = await _stored(db_session, mix_id)
+    sub_id = stored.id
+    assert stored.youtube_video_id == pasted_id
+    assert stored.youtube_video_id_origin == "pasted"
+    watch_links = dict(stored.platform_links)
+    assert watch_links["youtube"] == f"https://www.youtube.com/watch?v={pasted_id}"
+
+    # 3. Age it well past the retention window.
+    backdated = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS + 5)
+    stored.youtube_lookup_attempted_at = backdated
+    await db_session.commit()
+
+    # 4. Run the sweep through its real entry point, flag on.
+    monkeypatch.setattr(
+        expire_youtube_ids,
+        "get_settings",
+        lambda: Settings(youtube_retention_sweep_enabled=True),
+    )
+
+    class _Factory:
+        def __call__(self):
+            return self
+
+        async def __aenter__(self):
+            return db_session
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(expire_youtube_ids, "async_session_factory", _Factory())
+    await expire_youtube_ids._run()
+
+    # 5. The backfill finds nothing to do and asks YouTube nothing.
+    assert await has_pending(db_session, mix_id) is False
+    assert await backfill_mix(db_session, mix_id, youtube) == BackfillResult(0, 0, 0)
+
+    db_session.expire_all()
+    final = await db_session.get(Submission, sub_id)
+    assert final.youtube_video_id == pasted_id
+    assert final.youtube_video_id_origin == "pasted"
+    assert final.youtube_lookup_attempted_at == backdated
+    assert final.platform_links == watch_links
+    assert youtube.calls == []
+    assert assembler.video_ids == [pasted_id, pasted_id]  # resolve, then submit

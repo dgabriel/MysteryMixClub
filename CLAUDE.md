@@ -234,7 +234,7 @@ Re-install hooks after a fresh clone with `npm install` (runs `prepare` → `hus
 
 **Config as code**
 
-- `.github/workflows/` — `ci.yml`, `deploy-staging.yml`, `deploy-prod.yml`.
+- `.github/workflows/` — `ci.yml`, `warm-caches.yml` (dependency caches for PRs, ADR 0042), `deploy-staging.yml`, `deploy-prod.yml`.
 - **Staging (Droplet):** `scripts/bootstrap-droplet.sh` (one-time provision),
   `scripts/deploy-staging.sh` (deploy), `scripts/mysterymixclub-api.service`
   (systemd), `scripts/nginx-mysterymixclub-staging.conf` (Nginx),

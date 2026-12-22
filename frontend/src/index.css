@@ -72,6 +72,17 @@
   src: url("/fonts/jetbrains-mono-500.woff2") format("woff2");
 }
 
+/* Caveat Bold — the handwritten title on a cassette label, and nothing else
+   (MysteryMixClub-ucsmr6.13). Static 700 instance, latin subset, from
+   fonts.gstatic.com/s/caveat/v23; self-hosted like the rest (MYS-240). */
+@font-face {
+  font-family: "Caveat";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/caveat-700.woff2") format("woff2");
+}
+
 /* Design System v1.0 custom properties, under the DS's own names (ADR 0009).
    These mirror the design system's `theme.css`, so a `var(--card)` written
    against the DS's own vocabulary resolves here instead of silently failing.

@@ -15,6 +15,7 @@ from app.config import Settings, get_settings
 from app.db.session import get_db
 from app.models.club import Club
 from app.models.club_member import ClubMember
+from app.models.exchange import DirectMix
 from app.models.invite import Invite
 from app.models.user import User
 from app.services.email import EmailSender, get_email_sender
@@ -136,6 +137,11 @@ class InvitePreviewResponse(WireModel):
     # (MYS-181). Always false for a platform invite — there's no club to be
     # a member of.
     already_member: bool = False
+    # Set when this (club-less) invite travels with a person-to-person mystery
+    # mix (MysteryMixClub-ucsmr6): once signed in, the client opens that mix
+    # instead of the home screen. Only the holder of the email-locked link sees
+    # it, so it reveals nothing beyond the email they already received.
+    mix_id: uuid.UUID | None = None
 
 
 @router.get("/{token}", response_model=InvitePreviewResponse)
@@ -161,8 +167,15 @@ async def preview_invite(
         )
         if _is_expired(invite, datetime.now(timezone.utc)) or used_by_someone_else:
             raise HTTPException(status_code=status.HTTP_410_GONE, detail=_EXPIRED_LINK_MESSAGE)
+        mix_id = await db.scalar(
+            select(DirectMix.id).where(DirectMix.invite_id == invite.id).limit(1)
+        )
         return InvitePreviewResponse(
-            league_id=None, league_name=None, member_count=None, already_member=False
+            league_id=None,
+            league_name=None,
+            member_count=None,
+            already_member=False,
+            mix_id=mix_id,
         )
 
     already_member = (

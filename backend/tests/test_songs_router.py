@@ -492,3 +492,225 @@ async def test_resolve_returns_null_video_id_when_nothing_matches(session_factor
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["youtube_video_id"] is None
+
+
+# --------------------------------------------------------------------------- #
+# Pasted YouTube video is the track's YouTube video (MysteryMixClub-vmlf, ADR 0044)
+# --------------------------------------------------------------------------- #
+
+_PASTED_ID = "PRpiBpDy7MQ"
+
+
+class _BoomYouTube:
+    """A pasted YouTube catalog hit must never spend a search.list call."""
+
+    async def video_id_for(self, title, artist=None) -> str | None:  # pragma: no cover
+        raise AssertionError("search.list must not run for a pasted YouTube video")
+
+
+class _RecordingAssembler(_FakeAssembler):
+    def __init__(self, platforms: dict[str, str]):
+        super().__init__(platforms)
+        self.video_ids: list[str | None] = []
+
+    async def assemble(
+        self, title, artist=None, isrc=None, *, youtube_video_id=None, fuzzy=True
+    ) -> dict[str, str]:
+        self.video_ids.append(youtube_video_id)
+        return dict(self._platforms)
+
+
+_PASTED_HIT = SongIdentity(
+    title="bad guy",
+    artist="Billie Eilish",
+    album=None,
+    thumbnail_url="https://img/x.jpg",
+    isrc="USUM71900764",
+    pasted_youtube_video_id=_PASTED_ID,
+    pasted_video_title="Billie Eilish - bad guy (Live at Glastonbury)",
+    catalog_match_uncertain=False,
+)
+
+
+async def test_resolve_pasted_youtube_hit_uses_the_pasted_video(session_factory, db_session):
+    user = await _seed_user(db_session)
+    assembler = _RecordingAssembler(_ASSEMBLED)
+    async with _build_client(
+        session_factory,
+        resolver=_FakeResolver(result=_PASTED_HIT),
+        assembler=assembler,
+        youtube=_BoomYouTube(),
+    ) as client:
+        resp = await client.post(
+            RESOLVE_URL,
+            json={"url": f"https://www.youtube.com/watch?v={_PASTED_ID}"},
+            headers=_auth_header(user.id),
+        )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["youtube_video_id"] == _PASTED_ID
+    assert body["youtube_video_id_origin"] == "pasted"
+    assert body["isrc"] == "USUM71900764"  # catalog identity still drives the rest
+    assert body["pasted_video_title"] == "Billie Eilish - bad guy (Live at Glastonbury)"
+    assert body["catalog_match_uncertain"] is False
+    # The pasted id, not a guess, is what the links are built from.
+    assert assembler.video_ids == [_PASTED_ID]
+
+
+async def test_resolve_passes_the_mismatch_fields_through(session_factory, db_session):
+    user = await _seed_user(db_session)
+    cover = _PASTED_HIT.model_copy(
+        update={
+            "pasted_video_title": "Some Band - bad guy (cover)",
+            "catalog_match_uncertain": True,
+        }
+    )
+    async with _build_client(
+        session_factory,
+        resolver=_FakeResolver(result=cover),
+        assembler=_FakeAssembler(_ASSEMBLED),
+        youtube=_BoomYouTube(),
+    ) as client:
+        resp = await client.post(
+            RESOLVE_URL,
+            json={"url": f"https://youtu.be/{_PASTED_ID}"},
+            headers=_auth_header(user.id),
+        )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["pasted_video_title"] == "Some Band - bad guy (cover)"
+    assert body["catalog_match_uncertain"] is True
+    assert body["youtube_video_id"] == _PASTED_ID
+    assert body["youtube_video_id_origin"] == "pasted"
+
+
+async def test_resolve_search_pick_reports_api_origin(session_factory, db_session):
+    user = await _seed_user(db_session)
+    youtube = _FakeYouTube(video_id="dQw4w9WgXcQ")
+    async with _build_client(
+        session_factory, assembler=_FakeAssembler(_ASSEMBLED), youtube=youtube
+    ) as client:
+        resp = await client.post(
+            RESOLVE_URL,
+            json={"title": "bad guy", "artist": "Billie Eilish", "isrc": "USUM71900764"},
+            headers=_auth_header(user.id),
+        )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["youtube_video_id"] == "dQw4w9WgXcQ"
+    assert body["youtube_video_id_origin"] == "api"
+    assert body["pasted_video_title"] is None
+    assert body["catalog_match_uncertain"] is False
+    assert youtube.calls == [("bad guy", "Billie Eilish")]
+
+
+async def test_resolve_search_pick_with_no_video_has_no_origin(session_factory, db_session):
+    user = await _seed_user(db_session)
+    async with _build_client(
+        session_factory, assembler=_FakeAssembler(_ASSEMBLED), youtube=_FakeYouTube(None)
+    ) as client:
+        resp = await client.post(
+            RESOLVE_URL, json={"title": "bad guy"}, headers=_auth_header(user.id)
+        )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["youtube_video_id"] is None
+    assert body["youtube_video_id_origin"] is None
+
+
+async def test_resolve_non_youtube_paste_reports_api_origin(session_factory, db_session):
+    # A Spotify/Deezer/Apple paste has no pasted video, so search.list still runs.
+    user = await _seed_user(db_session)
+    youtube = _FakeYouTube(video_id="dQw4w9WgXcQ")
+    async with _build_client(
+        session_factory,
+        resolver=_FakeResolver(result=_SONG),
+        assembler=_FakeAssembler(_ASSEMBLED),
+        youtube=youtube,
+    ) as client:
+        resp = await client.post(
+            RESOLVE_URL,
+            json={"url": "https://open.spotify.com/track/2"},
+            headers=_auth_header(user.id),
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["youtube_video_id_origin"] == "api"
+    assert len(youtube.calls) == 1
+
+
+async def test_resolve_youtube_source_only_reports_pasted_origin(session_factory, db_session):
+    user = await _seed_user(db_session)
+    source = SongIdentity(
+        title="Bedroom Demo",
+        artist="Nobody",
+        album=None,
+        thumbnail_url=None,
+        isrc=None,
+        source="youtube",
+        source_key=f"youtube:{_PASTED_ID}",
+        source_url=f"https://www.youtube.com/watch?v={_PASTED_ID}",
+    )
+    async with _build_client(
+        session_factory,
+        resolver=_FakeResolver(result=source),
+        assembler=_FakeAssembler(_ASSEMBLED),
+        youtube=_BoomYouTube(),
+    ) as client:
+        resp = await client.post(
+            RESOLVE_URL,
+            json={"url": source.source_url, "allow_source_only": True},
+            headers=_auth_header(user.id),
+        )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["youtube_video_id"] == _PASTED_ID
+    assert body["youtube_video_id_origin"] == "pasted"
+
+
+async def test_resolve_bandcamp_source_only_has_no_origin(session_factory, db_session):
+    user = await _seed_user(db_session)
+    async with _build_client(
+        session_factory,
+        resolver=_FakeResolver(result=_SOURCE_SONG),
+        assembler=_FakeAssembler(_ASSEMBLED),
+        youtube=_BoomYouTube(),
+    ) as client:
+        resp = await client.post(
+            RESOLVE_URL,
+            json={"url": _SOURCE_SONG.source_url, "allow_source_only": True},
+            headers=_auth_header(user.id),
+        )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["youtube_video_id"] is None
+    assert body["youtube_video_id_origin"] is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.youtube.com/playlist?list=PL1234567890abcdef",
+        "https://www.youtube.com/@somehandle",
+        "https://www.youtube.com/channel/UC1234567890abcdefghij",
+    ],
+)
+async def test_resolve_youtube_url_with_no_video_is_400(session_factory, db_session, url):
+    # The real resolver, behind a transport that fails the test on any request:
+    # the URL is rejected before oEmbed is ever asked.
+    import httpx
+
+    from app.services.link_resolver import LinkResolver
+
+    def handler(_request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("no HTTP should be made for a YouTube URL with no video")
+
+    resolver = LinkResolver(
+        client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+    user = await _seed_user(db_session)
+    async with _build_client(
+        session_factory, resolver=resolver, assembler=_FakeAssembler(_ASSEMBLED)
+    ) as client:
+        resp = await client.post(RESOLVE_URL, json={"url": url}, headers=_auth_header(user.id))
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"] == "not a YouTube video URL"

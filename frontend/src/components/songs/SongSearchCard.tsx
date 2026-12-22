@@ -156,6 +156,9 @@ type SongSearchCardProps = {
   /** User's preferred streaming service — seeds the link-tab service selector.
    *  Falls back to Spotify when absent or unrecognised (MYS-164). */
   preferredService?: string | null;
+  /** Label for the resolved card's submit button; defaults to the club
+   *  submission wording. */
+  submitLabel?: string;
 };
 
 export function SongSearchCard({
@@ -167,6 +170,7 @@ export function SongSearchCard({
   noteText,
   onNoteChange,
   preferredService,
+  submitLabel = "submit this song",
 }: SongSearchCardProps = {}) {
   const [mode, setMode] = useState<Mode>("search");
 
@@ -337,6 +341,7 @@ export function SongSearchCard({
           submitting={submitting}
           noteText={noteText}
           onNoteChange={onNoteChange}
+          submitLabel={submitLabel}
         />
       ) : (
         <>
@@ -554,6 +559,7 @@ function ResultView({
   submitting,
   noteText,
   onNoteChange,
+  submitLabel = "submit this song",
 }: {
   song: ResolvedSong;
   onReset: () => void;
@@ -561,6 +567,7 @@ function ResultView({
   submitting?: boolean;
   noteText?: string;
   onNoteChange?: (text: string) => void;
+  submitLabel?: string;
 }) {
   const available = PLATFORMS.filter((p) => {
     if (!song.platforms[p.key]) return false;
@@ -594,6 +601,27 @@ function ResultView({
           ) : null}
         </div>
       </div>
+
+      {/* A pasted YouTube video keeps its exact video, but Spotify and Apple are
+          matched by catalog search; when that match clearly disagrees with the
+          video, say so. Informational, so it stays body small-note type in
+          `muted-foreground` (6.01:1 on `card`) with the matched title and
+          artist lifted to `foreground`. No amber, no error colour, no callout
+          surface. It wraps rather than truncating: the video title is the
+          whole point of the note. */}
+      {song.catalog_match_uncertain && song.pasted_video_title ? (
+        <p className="mt-4 break-words text-meta leading-[1.6] text-muted-foreground">
+          matched on spotify and apple as <span className="text-foreground">{song.title}</span>
+          {song.artist ? (
+            <>
+              {" "}
+              by <span className="text-foreground">{song.artist}</span>
+            </>
+          ) : null}
+          . youtube plays the exact video you pasted: {song.pasted_video_title}
+          {/[.!?]$/.test(song.pasted_video_title) ? "" : "."}
+        </p>
+      ) : null}
 
       {available.length > 0 ? (
         <div className="mt-6">
@@ -654,7 +682,7 @@ function ResultView({
       <div className="mt-6 flex items-center gap-6">
         {onSubmit ? (
           <Button type="button" onClick={() => onSubmit(song)} disabled={submitting}>
-            {submitting ? "submitting…" : "submit this song"}
+            {submitting ? "submitting…" : submitLabel}
           </Button>
         ) : null}
         <Button variant="link" type="button" onClick={onReset} disabled={submitting}>

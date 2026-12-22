@@ -91,6 +91,7 @@ function setAuth(isAuthenticated: boolean) {
     isPlatformAdmin: false,
     applyDisplayName: vi.fn(),
     preferredService: null,
+    mixExchangeEnabled: false,
     tosAccepted: true,
     applyTosAccepted: vi.fn(),
   });
@@ -129,6 +130,7 @@ function loadingAuth() {
     isPlatformAdmin: false,
     applyDisplayName: vi.fn(),
     preferredService: null,
+    mixExchangeEnabled: false,
     tosAccepted: true,
     applyTosAccepted: vi.fn(),
   });

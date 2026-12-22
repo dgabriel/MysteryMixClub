@@ -29,6 +29,7 @@ from app.models.block import Block
 from app.models.club import Club
 from app.models.club_member import ClubMember
 from app.models.device_push_token import DevicePushToken
+from app.models.exchange import DirectMix, DirectMixTrack, MixThread
 from app.models.invite import Invite
 from app.models.login_attempt import LoginAttempt
 from app.models.magic_link_token import MagicLinkToken
@@ -79,6 +80,25 @@ async def hard_delete_users(
     await db.execute(delete(Vote).where(Vote.voter_id.in_(user_ids)))
     await db.execute(delete(Submission).where(Submission.user_id.in_(user_ids)))
     await db.execute(delete(ClubMember).where(ClubMember.user_id.in_(user_ids)))
+    # Person-to-person mystery mixes (MysteryMixClub-ucsmr6): every thread the
+    # account is in, and every mix it sent or received (including mixes still
+    # waiting for a non-member), with their tracks. Before invites, which a
+    # pending mix references. The FKs cascade too; this keeps the purge explicit
+    # like the rest. mix_email_unsubscribes is keyed by address and kept: it
+    # records a wish not to be emailed.
+    thread_ids = select(MixThread.id).where(
+        or_(MixThread.user_a_id.in_(user_ids), MixThread.user_b_id.in_(user_ids))
+    )
+    mix_ids = select(DirectMix.id).where(
+        or_(
+            DirectMix.sender_id.in_(user_ids),
+            DirectMix.recipient_id.in_(user_ids),
+            DirectMix.thread_id.in_(thread_ids),
+        )
+    )
+    await db.execute(delete(DirectMixTrack).where(DirectMixTrack.direct_mix_id.in_(mix_ids)))
+    await db.execute(delete(DirectMix).where(DirectMix.id.in_(mix_ids)))
+    await db.execute(delete(MixThread).where(MixThread.id.in_(thread_ids)))
     await db.execute(delete(Invite).where(Invite.created_by.in_(user_ids)))
     await db.execute(delete(Session).where(Session.user_id.in_(user_ids)))
     # Devices and linked identities have no ON DELETE on their users FK, so a LIVE

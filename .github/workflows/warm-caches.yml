@@ -1,0 +1,91 @@
+name: Warm CI caches
+
+# ADR 0042 (correction): ci.yml runs only on pull requests, and GitHub scopes
+# a cache to the ref that saved it. A PR can restore caches from its own ref,
+# its base branch, or the default branch (main), but never from another PR. So
+# without this workflow every new PR's first CI run missed the dependency
+# caches. This builds the exact same keys on the branches PRs read from:
+#   - push to develop or main: after a merge changes a lockfile or pyproject;
+#   - weekly on main (scheduled runs use the default branch): the backend
+#     virtualenv key rolls each ISO week, and main's caches are readable by
+#     every PR.
+# On a hit nothing is installed and nothing is saved, so a run with unchanged
+# dependencies takes seconds. It never runs repository tests or app code.
+
+on:
+  push:
+    branches:
+      - develop
+      - main
+  schedule:
+    - cron: "30 0 * * 1" # Mondays 00:30 UTC, just after the ISO week rolls
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-caches-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node-modules:
+    name: node_modules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Same path and key as ci.yml's Frontend and Flaught jobs.
+      - name: Restore node_modules
+        id: node-modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: frontend/node_modules
+          key: node-modules-${{ runner.os }}-node24-${{ hashFiles('frontend/package-lock.json') }}
+
+      - name: Set up Node
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        working-directory: frontend
+        run: npm ci
+
+  backend-venv:
+    name: backend virtualenv
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Cache week
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      # Same path and key as ci.yml's Backend job.
+      - name: Restore virtualenv
+        id: venv
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: backend/.venv
+          key: backend-venv-${{ runner.os }}-py${{ steps.python.outputs.python-version }}-${{ hashFiles('backend/pyproject.toml') }}-${{ steps.week.outputs.week }}
+
+      - name: Install dependencies
+        if: steps.venv.outputs.cache-hit != 'true'
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -e ".[dev]"

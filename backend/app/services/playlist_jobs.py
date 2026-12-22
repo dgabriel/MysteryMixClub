@@ -62,3 +62,21 @@ async def enqueue_playlist_job(
         {"id": str(uuid.uuid4()), "mix_id": str(mix_id), "provider": provider},
     )
     await db.execute(text(f"NOTIFY {NOTIFY_CHANNEL}"))
+
+
+async def enqueue_direct_mix_playlist_job(db: AsyncSession, direct_mix_id: uuid.UUID) -> None:
+    """Queue the Spotify playlist for a person-to-person mix
+    (MysteryMixClub-ucsmr6.8.2). Same contract as :func:`enqueue_playlist_job`:
+    the caller commits, and an already-active job makes this a no-op."""
+    await db.execute(
+        text(
+            """
+            INSERT INTO playlist_jobs (id, direct_mix_id, provider, status, created_at)
+            VALUES (CAST(:id AS uuid), CAST(:direct_mix_id AS uuid), 'spotify', 'queued', now())
+            ON CONFLICT (direct_mix_id, provider) WHERE status IN ('queued', 'running')
+            DO NOTHING
+            """
+        ),
+        {"id": str(uuid.uuid4()), "direct_mix_id": str(direct_mix_id)},
+    )
+    await db.execute(text(f"NOTIFY {NOTIFY_CHANNEL}"))

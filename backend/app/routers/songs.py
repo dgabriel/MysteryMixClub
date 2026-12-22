@@ -13,7 +13,7 @@ identity only — not its link resolution). This router only maps service errors
 onto HTTP status codes.
 """
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import StringConstraints, model_validator
@@ -91,6 +91,12 @@ async def resolve_song(
     # Only ever set on a Bandcamp paste (both catalog-hit and source-only); the
     # frontend passes it back on submit so it persists for the embedded player.
     bandcamp_track_id: str | None = None
+    # The exact video from a pasted YouTube link whose catalog search hit
+    # (ADR 0044); None for every other resolve.
+    pasted_video_id: str | None = None
+    # Display only, from the same catalog-hit path (ADR 0044); never persisted.
+    pasted_video_title: str | None = None
+    catalog_match_uncertain = False
     if payload.title:
         title, artist, isrc = payload.title, payload.artist, payload.isrc
         album, thumbnail_url = payload.album, payload.thumbnail_url
@@ -144,16 +150,30 @@ async def resolve_song(
                 # source_key, and is None for a Bandcamp track (MYS-201). No
                 # search.list call was made here either way.
                 youtube_video_id=source_video_id,
+                youtube_video_id_origin="pasted" if source_video_id else None,
             )
         title, artist, isrc = song.title, song.artist, song.isrc
         album, thumbnail_url = song.album, song.thumbnail_url
         bandcamp_track_id = song.bandcamp_track_id
+        pasted_video_id = song.pasted_youtube_video_id
+        pasted_video_title = song.pasted_video_title
+        catalog_match_uncertain = song.catalog_match_uncertain
 
     # Resolve the video id here rather than letting assemble() do it internally,
     # so it can be handed back to the client and echoed on submit instead of
     # being resolved a second time (MysteryMixClub-0rkm). Same "resolve once,
     # pass it through" pattern assemble()'s own docstring prescribes.
-    video_id = await youtube.video_id_for(title, artist)
+    #
+    # A pasted YouTube link already names its video, and that video is the
+    # track's YouTube link: no search.list call is made, so the catalog's top hit
+    # can never swap in a different upload (ADR 0044).
+    origin: Literal["pasted", "api"] | None
+    if pasted_video_id is not None:
+        video_id: str | None = pasted_video_id
+        origin = "pasted"
+    else:
+        video_id = await youtube.video_id_for(title, artist)
+        origin = "api" if video_id else None
     platforms = await assembler.assemble(title, artist, isrc, youtube_video_id=video_id)
     return ResolvedSong(
         title=title,
@@ -164,6 +184,9 @@ async def resolve_song(
         bandcamp_track_id=bandcamp_track_id,
         platforms=platforms,
         youtube_video_id=video_id,
+        youtube_video_id_origin=origin,
+        pasted_video_title=pasted_video_title,
+        catalog_match_uncertain=catalog_match_uncertain,
     )
 
 

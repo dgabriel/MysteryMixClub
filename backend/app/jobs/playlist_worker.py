@@ -92,6 +92,7 @@ from app.db.session import async_session_factory
 from app.models.club import Club
 from app.models.mix import Mix
 from app.models.playlist_job import PlaylistJob
+from app.services.exchange_playlist import generate_direct_mix_playlist
 from app.services.playlist_jobs import NOTIFY_CHANNEL
 from app.services.spotify_client import (
     SpotifyApiError,
@@ -222,6 +223,23 @@ async def _generate_for_job(
         return "complete", None
 
 
+async def _generate_direct_for_job(
+    direct_mix_id: uuid.UUID, settings: Settings, client: SpotifyClient
+) -> tuple[str, str | None]:
+    """Build a person-to-person mix's unlisted Spotify playlist
+    (MysteryMixClub-ucsmr6.8.2). An unconfigured or unconnected shared account
+    is the same normal no-op as for a club mix."""
+    async with async_session_factory() as db:
+        account_id = playlist_account_user_id(settings)
+        if account_id is None:
+            return "complete", None
+        connection = await get_shared_connection(db, account_id)
+        if connection is None:
+            return "complete", None
+        await generate_direct_mix_playlist(direct_mix_id, connection, db, client)
+        return "complete", None
+
+
 async def _backfill_youtube_for_job(
     mix_id: uuid.UUID, youtube: YouTubeResolver
 ) -> tuple[str, str | None]:
@@ -255,9 +273,13 @@ async def _run_job(
     """Execute one claimed job. Never raises — a bad job must not crash the
     worker loop; every outcome (including an unreachable mix/club) ends in a
     recorded ``complete``/``failed`` status."""
-    job_id, mix_id = job.id, job.mix_id
+    job_id, mix_id, direct_mix_id = job.id, job.mix_id, job.direct_mix_id
     try:
-        if job.provider == "youtube":
+        if direct_mix_id is not None:
+            job_status, error = await _generate_direct_for_job(direct_mix_id, settings, client)
+        elif mix_id is None:
+            job_status, error = "failed", "job has no target"
+        elif job.provider == "youtube":
             job_status, error = await _backfill_youtube_for_job(mix_id, youtube)
         else:
             job_status, error = await _generate_for_job(mix_id, settings, client)

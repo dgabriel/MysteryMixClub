@@ -336,7 +336,8 @@ artist              TEXT NOT NULL
 album               TEXT
 album_art_url       TEXT
 platform_links      JSONB (assembled {platform: url} cross-service links, best-effort — §8)
-youtube_video_id    TEXT (cached exact YouTube video id, resolved via YouTube Data API — MYS-78; expires at 30 days, see ADR 0016)
+youtube_video_id    TEXT (cached exact YouTube video id, resolved via YouTube Data API — MYS-78; expires at 30 days, see ADR 0016. Or the exact video from a pasted YouTube link — ADR 0044)
+youtube_video_id_origin TEXT (nullable; 'pasted' when youtube_video_id is the exact video from a link the submitter pasted, user-supplied and exempt from the 30-day sweep; NULL means API-sourced or legacy — ADR 0044)
 youtube_lookup_attempted_at TIMESTAMP (nullable; when a YouTube resolve was last attempted, set on an ANSWERED hit or miss so a miss is never re-tried on every read — ADR 0015. Doubles as the retention clock for youtube_video_id — ADR 0016)
 spotify_track_uri   TEXT (cached spotify:track:... URI, resolved from ISRC at playlist-create time — MYS-83)
 note                TEXT (max 280 chars)
@@ -423,6 +424,31 @@ PRIMARY KEY (blocker_id, blocked_id)
 > is unchanged and never notified. Blocking an already-left/removed clubmate
 > is allowed; only self-blocks (400) and never-clubmates (neutral 404) are
 > rejected.
+
+### mix_threads, direct_mixes, direct_mix_tracks, mix_email_unsubscribes
+```
+mix_threads             one per pair of people (person-to-person mystery mixes)
+  id, user_a_id, user_b_id (users, CASCADE; user_a_id < user_b_id, UNIQUE pair),
+  created_at, last_activity_at
+
+direct_mixes            one themed mix from one person to one person
+  id, thread_id (nullable), sender_id, recipient_id (nullable), recipient_email,
+  theme, note, invite_id (invites, SET NULL), opened_at, created_at
+  CHECK (thread_id IS NULL) = (recipient_id IS NULL)
+
+direct_mix_tracks       3-10 per mix; submission-shaped song identity
+  id, direct_mix_id (CASCADE), position (UNIQUE per mix), isrc | source_key,
+  title, artist, album, album_art_url, platform_links JSONB, youtube_video_id, note
+
+mix_email_unsubscribes  address-keyed opt-out from all mystery-mix email
+  email (PK), created_at
+```
+> MysteryMixClub-ucsmr6, scope in `docs/prd/mystery-mix-exchange.md`, behind
+> `MIX_EXCHANGE_ENABLED`. A mix to someone without an account has no thread or
+> recipient yet and travels with an email-locked, never-expiring, club-less
+> invite; it attaches to both when that address signs up. "Opened" is the only
+> seen signal. Every user reference cascades and the purge job deletes these
+> rows explicitly; unsubscribes are kept (an opt-out survives the account).
 
 ### magic_link_tokens
 ```
@@ -625,6 +651,37 @@ POST   /submissions/:id/notes   Leave a note on a submission
 GET    /submissions/:id/notes   Get notes on a submission
 ```
 
+### Mystery mix exchange (person-to-person, behind `MIX_EXCHANGE_ENABLED`)
+```
+GET    /exchange/threads            Your threads (unopened first) + your invites still waiting
+GET    /exchange/threads/:id        One thread: mixes newest first, shared songs, can-send state
+GET    /exchange/can-send?email=    Would a mix to this address be allowed? (reason + message)
+POST   /exchange/mixes              Send: { recipient_email, theme, note?, tracks[3..10] } -> 201;
+                                    409 with a user-facing reason when a rule says no
+GET    /exchange/mixes/:id          One mix, for its sender or recipient only (404 otherwise)
+                                     Carries youtube_playlist_url (+ youtube_track_count): a
+                                     watch_videos link built from the saved video ids, no account
+                                     and spotify_status/_playlist_url/_track_count: an UNLISTED
+                                     playlist on the shared account, named by theme only, built by
+                                     the playlist worker (queued on send; queued on open for older
+                                     mixes; a failure is re-queued on open after an hour), and
+                                     apple_playlist: the VIEWER's own Apple library copy, or null
+POST   /exchange/mixes/:id/open     Recipient opened it ("seen"); idempotent
+POST   /exchange/mixes/:id/apple-playlist  Build it into the caller's Apple Music library:
+                                    { music_user_token } (per request, never stored) ->
+                                    { url, name, track_count }; 401 code apple_auth_expired,
+                                    422 when Apple has none of the songs, 503 unconfigured
+GET    /exchange/unsubscribe?token= One-click opt-out for an address (unauthenticated, always on)
+```
+> MysteryMixClub-ucsmr6. Rules live in `app/services/exchange.py` so the
+> can-send answer and the send enforcement are one code path: two mixes per
+> sender per UTC day and one per recipient, open-before-reply (the sender must
+> have opened the recipient's latest mix to them), one unused invite mix per
+> sender per address, blocks either way and address opt-outs refuse neutrally,
+> and a non-member invite respects the user cap. A sender's sends are
+> serialized on their user row. Mixes sent to an address before it had an
+> account are claimed on that account's first exchange read.
+
 ### Moderation (Guideline 1.2)
 ```
 POST   /reports                 Report UGC (v1: notes; content_type/reason constrained); commits to the admin queue before a best-effort email alert is queued for the moderation contact (4vii.48) — 4vii.13
@@ -704,7 +761,22 @@ through a Deezer lookup:
 - **Spotify** URL — oEmbed for track title only (no artist) → Deezer search on
   title alone; the weakest path, expected.
 - **YouTube** URL — oEmbed's "Artist - Title (Official Video)"-style string,
-  cleaned → Deezer search.
+  cleaned → Deezer search. `watch?v=`, `youtu.be/`, `/shorts/`, `/live/` and
+  `/embed/` links are accepted (plus `youtube-nocookie.com/embed/`); a URL with
+  no video id (playlist, channel, `@handle`) is a 400 before oEmbed is called,
+  so a playlist title is never searched as a song. On a catalog hit the catalog
+  identity drives Spotify/Apple, but the **pasted video is the track's YouTube
+  video**: `search.list` is skipped and the response reports
+  `youtube_video_id_origin: "pasted"` (ADR 0044). The response also carries
+  display-only `pasted_video_title` (the video's oEmbed title) and
+  `catalog_match_uncertain`, true when the video and the catalog match clearly
+  disagree: title or artist don't contain one another after normalizing case,
+  accents, punctuation and "feat." segments, or the raw video title carries a
+  version word (cover, remix, live, acoustic, sped up, slowed, instrumental,
+  karaoke, nightcore, reverb, mashup, bootleg, demo) the catalog title lacks.
+  The UI uses it to say what the link matched as on Spotify/Apple. Neither is
+  persisted or sent on submit. `/embed/videoseries` (an embedded playlist) is
+  rejected like any other playlist URL.
 - **Bandcamp** URL — no oEmbed, no public API; OpenGraph `og:title` meta
   (`"Track Title, by Artist Name"`) parsed → Deezer search.
 
@@ -726,7 +798,9 @@ per-platform lookups ranked against the query rather than trusted blindly
 - **YouTube** — exact video link via the YouTube Data API when a resolver is
   configured (ranked, MYS-175), cached on `submissions.youtube_video_id`;
   falls back to a search deep link when unconfigured or unmatched.
-  YouTube Music serves the same resolved video id. Resolution happens at submit
+  YouTube Music serves the same resolved video id. A video id taken from a
+  pasted YouTube link is used as-is, never re-searched, and stored with
+  `youtube_video_id_origin = 'pasted'` (ADR 0044). Resolution happens at submit
   time, or in the playlist worker's `youtube` job for rows that missed it; it
   **never** happens on a read (ADR 0015). Every *answered* attempt stamps
   `youtube_lookup_attempted_at`, so an unmatched track stays unmatched rather
@@ -737,7 +811,9 @@ per-platform lookups ranked against the query rather than trusted blindly
   window. `app.jobs.expire_youtube_ids` clears the column and rewrites the
   exact `watch?v=` links in `platform_links` back to search deep links, which
   also resets the row to "never attempted" so a viewed mix re-resolves through
-  the ordinary backfill path.
+  the ordinary backfill path. Pasted ids (source-only `youtube:` keys and
+  `youtube_video_id_origin = 'pasted'` rows) are user-supplied, not API Data,
+  and are never expired.
 - **Spotify** — deep link only (keyless); `submissions.spotify_track_uri` is
   resolved separately, lazily, at playlist-create time (MYS-83).
   Playlist generation tells a clean **miss** (Spotify does not carry the ISRC)

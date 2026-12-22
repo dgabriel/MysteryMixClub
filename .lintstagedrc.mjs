@@ -20,4 +20,9 @@ export default {
   },
   // ruff resolves via the venv on PATH (set by the caller: PATH="$PWD/backend/.venv/bin:$PATH")
   "backend/**/*.py": ["ruff check --fix", "ruff format"],
+  // Committing the roadmap page refreshes its embedded snapshot from bd first,
+  // so the checked-in board always matches bd (ADR 0040). A function, so the
+  // staged filename isn't passed as an argument; --if-bd keeps clones and
+  // machines without bd committing normally.
+  "roadmap/roadmap.html": () => "python3 scripts/roadmap.py sync --if-bd",
 };

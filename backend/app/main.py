@@ -10,6 +10,7 @@ from app.api.routes import (
     auth,
     blocks,
     clubs,
+    exchange,
     health,
     invites,
     mixes,
@@ -80,6 +81,7 @@ def create_app() -> FastAPI:
     app.include_router(admin.router, prefix="/api/v1")
     app.include_router(waitlist.router, prefix="/api/v1")
     app.include_router(webhooks.router, prefix="/api/v1")
+    app.include_router(exchange.router, prefix="/api/v1")
 
     return app
 

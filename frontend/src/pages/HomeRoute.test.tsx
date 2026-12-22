@@ -102,6 +102,7 @@ describe("HomeRoute (My Clubs)", () => {
       isPlatformAdmin: false,
       applyDisplayName: vi.fn(),
       preferredService: null,
+      mixExchangeEnabled: false,
       tosAccepted: true,
       applyTosAccepted: vi.fn(),
     });
@@ -307,6 +308,7 @@ describe("HomeRoute (My Clubs)", () => {
       isPlatformAdmin: true,
       applyDisplayName: vi.fn(),
       preferredService: null,
+      mixExchangeEnabled: false,
       tosAccepted: true,
       applyTosAccepted: vi.fn(),
     });

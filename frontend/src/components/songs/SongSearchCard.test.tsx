@@ -25,6 +25,7 @@ const SONG: ResolvedSong = {
   source_url: null,
   bandcamp_track_id: null,
   youtube_video_id: null,
+  youtube_video_id_origin: null,
   platforms: {
     spotify: "https://open.spotify.com/track/2",
     youtube: "https://youtube.com/watch?v=z",
@@ -159,6 +160,60 @@ describe("SongSearchCard", () => {
     expect(screen.queryByRole("link", { name: /on Apple Music/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /on Deezer/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /on YouTube/i })).not.toBeInTheDocument();
+  });
+
+  describe("uncertain catalog match note (MysteryMixClub-vmlf)", () => {
+    const VIDEO_TITLE = "Billie Eilish - bad guy (acoustic cover by Some Busker) [Live]";
+
+    async function resolvePasted(song: ResolvedSong) {
+      mockResolve.mockResolvedValue(song);
+      const user = userEvent.setup();
+      render(<SongSearchCard />);
+      await user.click(screen.getByRole("button", { name: /paste a link/i }));
+      await user.type(screen.getByLabelText(/paste a link/i), "https://www.youtube.com/watch?v=z");
+      await user.click(screen.getByRole("button", { name: /^resolve$/i }));
+      await screen.findByRole("heading", { name: "bad guy" });
+    }
+
+    it("explains the match, naming the title, artist and pasted video", async () => {
+      await resolvePasted({
+        ...SONG,
+        pasted_video_title: VIDEO_TITLE,
+        catalog_match_uncertain: true,
+      });
+      const note = screen.getByText(/matched on spotify and apple as/i);
+      expect(note).toHaveTextContent(
+        `matched on spotify and apple as bad guy by Billie Eilish. youtube plays the exact video you pasted: ${VIDEO_TITLE}.`,
+      );
+    });
+
+    it("renders no note when the match is not uncertain", async () => {
+      await resolvePasted({
+        ...SONG,
+        pasted_video_title: VIDEO_TITLE,
+        catalog_match_uncertain: false,
+      });
+      expect(screen.queryByText(/matched on spotify and apple as/i)).not.toBeInTheDocument();
+    });
+
+    it("renders no note when the uncertainty flag is missing", async () => {
+      await resolvePasted({ ...SONG, pasted_video_title: VIDEO_TITLE });
+      expect(screen.queryByText(/matched on spotify and apple as/i)).not.toBeInTheDocument();
+    });
+
+    it("drops the 'by' clause when there is no artist", async () => {
+      await resolvePasted({
+        ...SONG,
+        artist: "",
+        pasted_video_title: VIDEO_TITLE,
+        catalog_match_uncertain: true,
+      });
+      const note = screen.getByText(/matched on spotify and apple as/i);
+      expect(note).toHaveTextContent(
+        `matched on spotify and apple as bad guy. youtube plays the exact video you pasted: ${VIDEO_TITLE}.`,
+      );
+      expect(note.textContent).not.toMatch(/bad guy by/);
+    });
   });
 
   it("shows a calm inline error when a pasted link can't be resolved", async () => {

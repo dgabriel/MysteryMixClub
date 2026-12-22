@@ -361,10 +361,18 @@ export function MixDetailRoute() {
       // A catalog track also carries the video id resolve already found, so the
       // server reuses it instead of spending a second YouTube search on the
       // track we just looked up (MysteryMixClub-0rkm). A source-only track
-      // doesn't need it: the server derives the exact id from source_key.
+      // doesn't need it: the server derives the exact id from source_key. Its
+      // origin rides along so a pasted video is kept as the user's own pick
+      // (ADR 0044); "api" is the server's default, so only "pasted" is sent.
       ...(song.source_key
         ? { source_key: song.source_key, bandcamp_track_id: song.bandcamp_track_id }
-        : { isrc: song.isrc, youtube_video_id: song.youtube_video_id }),
+        : {
+            isrc: song.isrc,
+            youtube_video_id: song.youtube_video_id,
+            ...(song.youtube_video_id_origin === "pasted"
+              ? { youtube_video_id_origin: "pasted" as const }
+              : {}),
+          }),
       album: song.album,
       album_art_url: song.thumbnail_url,
       // The stance is uniform across all your songs; the backend propagates it.

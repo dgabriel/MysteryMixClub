@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, func, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -54,6 +54,11 @@ class Submission(Base):
     # repeat calls. Pre-existing rows are backfilled by the playlist worker's
     # "youtube" job, never on a read (ADR 0015).
     youtube_video_id: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    # Where youtube_video_id came from (ADR 0044). "pasted" means it is the exact
+    # video in a YouTube URL the submitter pasted: user-supplied, not YouTube API
+    # Data, so the 30-day retention sweep (ADR 0016) leaves it alone. NULL means
+    # it came from the YouTube Data API (or predates this column) and expires.
+    youtube_video_id_origin: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # When a YouTube resolve was last *attempted*, set on success and on miss
     # alike (ADR 0015). Without this a miss is indistinguishable from "never
     # tried", so every read re-ran the lookup forever. NULL means never

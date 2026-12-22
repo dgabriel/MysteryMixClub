@@ -1042,6 +1042,19 @@ export type ResolvedSong = {
    *  on the track you just picked (MysteryMixClub-0rkm). Null when nothing
    *  resolved, in which case the youtube link is a search deep link. */
   youtube_video_id: string | null;
+  /** Where `youtube_video_id` came from (ADR 0044): "pasted" when it is the
+   *  exact video in a YouTube link the user pasted, "api" when a YouTube search
+   *  found it, null when there is no id. */
+  youtube_video_id_origin: "pasted" | "api" | null;
+  /** Display only, set when a pasted YouTube link matched a catalog track
+   *  (ADR 0044): the video's own title, and whether it clearly disagrees with
+   *  the catalog match. Uncertain means the titles or the parsed artist don't
+   *  contain one another after normalizing case, accents, punctuation and
+   *  "feat.", or the video title has a version word (cover, remix, live,
+   *  acoustic, sped up, slowed, instrumental, karaoke, nightcore, reverb,
+   *  mashup, bootleg, demo) the catalog title lacks. Never sent on submit. */
+  pasted_video_title?: string | null;
+  catalog_match_uncertain?: boolean;
 };
 
 /** A single search hit (GET /api/v1/songs/search). `resolve_url` is the platform
@@ -1330,6 +1343,10 @@ export type SubmissionInput = {
    *  resolves it again, which is the duplicate YouTube call this exists to
    *  avoid (MysteryMixClub-0rkm). */
   youtube_video_id?: string | null;
+  /** "pasted" when `youtube_video_id` is the exact video from a pasted link,
+   *  echoed from the resolve step so the server stores it as user-supplied
+   *  (ADR 0044); omitted otherwise. */
+  youtube_video_id_origin?: "pasted" | null;
   album?: string | null;
   album_art_url?: string | null;
   note?: string | null;

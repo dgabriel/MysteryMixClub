@@ -20,6 +20,13 @@ are now best-effort (`|| true`), the units are inert until an environment opts
 in, and **the policy gap below stays open until the flag is turned on** — see
 `docs/feature-flags.md` for the rollout steps.
 
+**Amended by ADR 0044 (2026-12-22): pasted ids are excluded too.** When a pasted
+YouTube link matches a catalog track, the track keeps the pasted video as its
+`youtube_video_id`, marked `youtube_video_id_origin = 'pasted'`. Like a
+`youtube:<id>` source_key (property 3 below), that id came from the user's URL,
+not the API, so the sweep skips it. Only `'pasted'` is exempt; a NULL origin is
+API-sourced or legacy and still expires at 30 days.
+
 ## Context
 
 `submissions.youtube_video_id` caches the exact video id used to build a mix's

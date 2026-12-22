@@ -727,6 +727,96 @@ describe("MixDetailRoute", () => {
       expect(payload).not.toHaveProperty("youtube_video_id");
     });
 
+    describe("youtube_video_id_origin on submit (MysteryMixClub-vmlf, ADR 0044)", () => {
+      // The backend accepts only "pasted" here (anything else is a 422), so a
+      // regression that forwarded "api" or null would break every non-pasted submit.
+      type Resolved = Awaited<ReturnType<typeof resolveSong>>;
+
+      function withOrigin(origin: "pasted" | "api" | null): Resolved {
+        return {
+          ...resolved("I2", "Song Two", origin ? "dQw4w9WgXcQ" : null),
+          youtube_video_id_origin: origin,
+        } as Resolved;
+      }
+
+      const youtubeSourcePick = {
+        ...resolved("", "Source Pick", "dQw4w9WgXcQ"),
+        isrc: null,
+        source: "youtube",
+        source_key: "youtube:dQw4w9WgXcQ",
+        youtube_video_id_origin: "pasted",
+      } as Resolved;
+
+      async function addPayload(song: Resolved) {
+        const user = userEvent.setup();
+        mockGetMine.mockResolvedValue([]);
+        mockResolveSong.mockResolvedValue(song);
+        mockSubmitSong.mockResolvedValue(mine({ id: "s2", title: song.title }));
+        renderMix();
+        await screen.findByRole("heading", { name: /submit a song/i });
+        await composeAndSubmit(user);
+        await waitFor(() => expect(mockSubmitSong).toHaveBeenCalledTimes(1));
+        return mockSubmitSong.mock.calls[0][1];
+      }
+
+      async function editPayload(song: Resolved) {
+        const user = userEvent.setup();
+        mockGetMine.mockResolvedValue([mine({ id: "s1", title: "Old Song" })]);
+        mockResolveSong.mockResolvedValue(song);
+        mockEditSubmission.mockResolvedValue(mine({ id: "s1", title: song.title }));
+        renderMix();
+        await screen.findByText("Old Song");
+        await user.click(screen.getByRole("button", { name: /change song/i }));
+        await composeAndSubmit(user);
+        await waitFor(() => expect(mockEditSubmission).toHaveBeenCalledTimes(1));
+        expect(mockEditSubmission.mock.calls[0][1]).toBe("s1");
+        return mockEditSubmission.mock.calls[0][2];
+      }
+
+      describe.each([
+        ["add", addPayload],
+        ["edit", editPayload],
+      ] as const)("%s path", (_path, payloadFor) => {
+        it('sends origin "pasted" for a pasted catalog hit', async () => {
+          const payload = await payloadFor(withOrigin("pasted"));
+          expect(payload).toEqual(
+            expect.objectContaining({
+              isrc: "I2",
+              youtube_video_id: "dQw4w9WgXcQ",
+              youtube_video_id_origin: "pasted",
+            }),
+          );
+        });
+
+        it('omits the origin for an "api" id but still forwards the id', async () => {
+          const payload = await payloadFor(withOrigin("api"));
+          expect(payload).toEqual(
+            expect.objectContaining({ isrc: "I2", youtube_video_id: "dQw4w9WgXcQ" }),
+          );
+          expect(payload).not.toHaveProperty("youtube_video_id_origin");
+        });
+
+        it("omits the origin when resolve reported none", async () => {
+          const payload = await payloadFor(withOrigin(null));
+          expect(payload).toEqual(expect.objectContaining({ isrc: "I2" }));
+          expect(payload).not.toHaveProperty("youtube_video_id_origin");
+        });
+
+        it("omits the origin when resolve didn't send the field at all", async () => {
+          const payload = await payloadFor(resolved("I2", "Song Two", "dQw4w9WgXcQ"));
+          expect(payload).not.toHaveProperty("youtube_video_id_origin");
+        });
+
+        it("omits the origin (and the id) for a source_key pick, even a pasted one", async () => {
+          const payload = await payloadFor(youtubeSourcePick);
+          expect(payload).toEqual(expect.objectContaining({ source_key: "youtube:dQw4w9WgXcQ" }));
+          expect(payload).not.toHaveProperty("youtube_video_id_origin");
+          expect(payload).not.toHaveProperty("youtube_video_id");
+          expect(payload).not.toHaveProperty("isrc");
+        });
+      });
+    });
+
     it("change song edits the existing submission in place via editSubmission", async () => {
       const user = userEvent.setup();
       mockGetMine.mockResolvedValue([mine({ id: "s1", title: "Old Song" })]);

@@ -19,6 +19,9 @@ from app.services.link_resolver import (
     ResolverUnavailableError,
     SongNotFoundError,
     _bandcamp_track_id,
+    _match_key,
+    _youtube_video_id_from_url,
+    catalog_match_uncertain,
 )
 
 # Canonical Deezer search hit used by the Apple/Spotify/YouTube funnel.
@@ -331,7 +334,7 @@ async def test_youtube_topic_channel_supplies_artist():
         )
 
     handler = _router(search=_search_spy(seen), youtube=youtube)
-    song = await _resolver(handler).resolve("https://music.youtube.com/watch?v=abc")
+    song = await _resolver(handler).resolve("https://music.youtube.com/watch?v=PRpiBpDy7MQ")
     assert seen["q"].endswith(" Don McLean") and "artist:" not in seen["q"]
     assert 'track:"American Pie"' in seen["q"]
     assert song.isrc == "USEM38600088"
@@ -1189,3 +1192,402 @@ async def test_resolver_without_an_injected_search_is_plain_deezer_as_before():
         )
     ).resolve("https://music.apple.com/us/album/x/1?i=2")
     assert song.isrc == "USEM38600088"
+
+
+# --------------------------------------------------------------------------- #
+# Pasted YouTube link is the track's YouTube video (MysteryMixClub-vmlf, ADR 0044)
+# --------------------------------------------------------------------------- #
+
+_VID = "PRpiBpDy7MQ"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"https://www.youtube.com/watch?v={_VID}",
+        f"https://youtube.com/watch?v={_VID}",
+        f"https://m.youtube.com/watch?v={_VID}",
+        f"https://youtu.be/{_VID}",
+        f"https://youtu.be/{_VID}?si=abc123",
+        f"https://www.youtube.com/shorts/{_VID}",
+        f"https://www.youtube.com/live/{_VID}?feature=share",
+        f"https://www.youtube.com/embed/{_VID}",
+        f"https://www.youtube-nocookie.com/embed/{_VID}",
+        f"https://music.youtube.com/watch?v={_VID}",
+        f"https://www.youtube.com/watch?v={_VID}&list=PL1234567890abcdef",
+        f"https://www.youtube.com/watch?list=PL1234567890abcdef&v={_VID}&index=3",
+    ],
+)
+def test_youtube_video_id_extracted_from_every_video_form(url):
+    assert _youtube_video_id_from_url(url) == _VID
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.youtube.com/playlist?list=PL1234567890abcdef",
+        "https://music.youtube.com/playlist?list=OLAK5uy_abcdefghijk",
+        "https://www.youtube.com/channel/UC1234567890abcdefghij",
+        "https://www.youtube.com/@somehandle",
+        "https://www.youtube.com/",
+        "https://www.youtube.com",
+        "https://www.youtube.com/watch?v=tooShort",
+        "https://www.youtube.com/embed/videoseries?list=PL1234567890abcdef",
+        "https://www.youtube-nocookie.com/embed/videoseries?list=PL1234567890abcdef",
+        "https://www.youtube.com/watch?v=waaaaaaaytoolong",
+        "https://www.youtube.com/watch?v=bad!chars!!",
+        "https://www.youtube.com/watch",
+        "https://youtu.be/",
+        "https://www.youtube.com/shorts/",
+        "https://www.youtube.com/embed/notvalid",
+        f"https://www.youtube-nocookie.com/watch?v={_VID}",
+        f"https://www.youtube-nocookie.com/{_VID}",
+    ],
+)
+def test_youtube_urls_naming_no_video_give_none(url):
+    assert _youtube_video_id_from_url(url) is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.youtube.com/playlist?list=PL1234567890abcdef",
+        "https://www.youtube.com/channel/UC1234567890abcdefghij",
+        "https://www.youtube.com/@somehandle",
+        "https://www.youtube.com/",
+        "https://music.youtube.com/playlist?list=OLAK5uy_abcdefghijk",
+        "https://www.youtube.com/watch?v=tooShort",
+        "https://www.youtube.com/embed/videoseries?list=PL1234567890abcdef",
+        "https://www.youtube-nocookie.com/embed/videoseries?list=PL1234567890abcdef",
+    ],
+)
+async def test_youtube_url_without_a_video_is_invalid_before_any_request(url):
+    def handler(_request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("no HTTP should be made for a YouTube URL with no video")
+
+    with pytest.raises(InvalidSongURLError):
+        await _resolver(handler).resolve(url)
+
+
+async def test_youtube_catalog_hit_carries_the_pasted_video():
+    seen_oembed: list[dict[str, str]] = []
+
+    def youtube(request: httpx.Request) -> httpx.Response:
+        seen_oembed.append(dict(request.url.params))
+        return httpx.Response(
+            200,
+            json={
+                "title": "Don McLean - American Pie (Rock &amp; Roll Edition)",
+                "author_name": "DonMcLeanVEVO",
+            },
+        )
+
+    song = await _resolver(_router(youtube=youtube)).resolve(
+        f"https://www.youtube.com/watch?v={_VID}"
+    )
+    # Catalog identity is unchanged...
+    assert song.isrc == "USEM38600088"
+    assert song.title == "American Pie"
+    assert song.artist == "Don McLean"
+    assert song.source is None
+    # ...plus the exact pasted video and its (unescaped) title.
+    assert song.pasted_youtube_video_id == _VID
+    assert song.pasted_video_title == "Don McLean - American Pie (Rock & Roll Edition)"
+    assert song.catalog_match_uncertain is False
+    assert len(seen_oembed) == 1
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"https://www.youtube.com/shorts/{_VID}",
+        f"https://www.youtube.com/live/{_VID}?feature=share",
+        f"https://www.youtube.com/embed/{_VID}",
+        f"https://www.youtube-nocookie.com/embed/{_VID}",
+        f"https://youtu.be/{_VID}?si=tracking",
+        f"https://music.youtube.com/watch?v={_VID}&list=RDAMVM{_VID}",
+    ],
+)
+async def test_youtube_oembed_is_asked_about_the_canonical_watch_url(url):
+    seen_oembed: list[dict[str, str]] = []
+
+    def youtube(request: httpx.Request) -> httpx.Response:
+        seen_oembed.append(dict(request.url.params))
+        return httpx.Response(200, json={"title": "American Pie"})
+
+    song = await _resolver(_router(youtube=youtube)).resolve(url)
+    assert seen_oembed == [{"url": f"https://www.youtube.com/watch?v={_VID}", "format": "json"}]
+    assert song.pasted_youtube_video_id == _VID
+
+
+async def test_youtube_live_video_against_a_studio_catalog_title_is_uncertain():
+    # Title cleanup strips "(Live)" before the search, so the catalog's studio
+    # "American Pie" matches; the raw title's "live" marker is what flags it.
+    def youtube(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"title": "Don McLean - American Pie (Live)"})
+
+    song = await _resolver(_router(youtube=youtube)).resolve(
+        f"https://www.youtube.com/watch?v={_VID}"
+    )
+    assert song.title == "American Pie"
+    assert song.pasted_youtube_video_id == _VID
+    assert song.pasted_video_title == "Don McLean - American Pie (Live)"
+    assert song.catalog_match_uncertain is True
+
+
+async def test_youtube_cover_by_a_different_artist_is_flagged_uncertain():
+    def youtube(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"title": "Madonna - American Pie (Official Video)", "author_name": "x"}
+        )
+
+    song = await _resolver(_router(youtube=youtube)).resolve(
+        f"https://www.youtube.com/watch?v={_VID}"
+    )
+    assert song.artist == "Don McLean"  # catalog's top hit
+    assert song.pasted_youtube_video_id == _VID
+    assert song.pasted_video_title == "Madonna - American Pie (Official Video)"
+    assert song.catalog_match_uncertain is True
+
+
+async def test_youtube_title_with_an_escaped_ampersand_is_not_uncertain():
+    # oEmbed may hand back HTML entities; "&amp;" must not read as a mismatch
+    # against a catalog title containing a literal "&".
+    hit = {
+        "data": [
+            {
+                **_DEEZER_SEARCH_HIT["data"][0],
+                "title": "Rock & Roll",
+                "artist": {"name": "Led Zeppelin"},
+            }
+        ],
+        "total": 1,
+    }
+
+    def youtube(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"title": "Led Zeppelin - Rock &amp; Roll"})
+
+    handler = _router(search=lambda r: httpx.Response(200, json=hit), youtube=youtube)
+    song = await _resolver(handler).resolve(f"https://www.youtube.com/watch?v={_VID}")
+    assert song.pasted_video_title == "Led Zeppelin - Rock & Roll"
+    assert song.catalog_match_uncertain is False
+
+
+async def test_youtube_source_only_carries_no_pasted_fields():
+    # The source-only fallback keeps its id in source_key; the catalog-hit fields
+    # stay empty so the router doesn't double-report it.
+    handler = _router(
+        search=_EMPTY_SEARCH,
+        youtube=lambda r: httpx.Response(200, json={"title": "Bedroom Demo"}),
+    )
+    song = await _resolver(handler).resolve(f"https://www.youtube.com/watch?v={_VID}")
+    assert song.source_key == f"youtube:{_VID}"
+    assert song.pasted_youtube_video_id is None
+    assert song.pasted_video_title is None
+    assert song.catalog_match_uncertain is False
+
+
+async def test_non_youtube_resolves_carry_no_pasted_fields():
+    song = await _resolver(_router()).resolve("https://www.deezer.com/track/3156285")
+    assert song.pasted_youtube_video_id is None
+    assert song.pasted_video_title is None
+    assert song.catalog_match_uncertain is False
+
+
+@pytest.mark.parametrize(
+    ("search_title", "search_artist", "catalog_title", "catalog_artist", "expected"),
+    [
+        pytest.param("American Pie", "Don McLean", "American Pie", "Don McLean", False, id="exact"),
+        pytest.param(
+            "don\u2019t stop believin\u2019!",
+            "JOURNEY",
+            "Don't Stop Believin'",
+            "Journey",
+            False,
+            id="punctuation-case-curly-quotes",
+        ),
+        pytest.param(
+            "Deja Vu", "Beyonce", "D\u00e9j\u00e0 Vu", "Beyonc\u00e9", False, id="accents"
+        ),
+        pytest.param(
+            "Old Town Road (feat. Billy Ray Cyrus)",
+            "Lil Nas X",
+            "Old Town Road",
+            "Lil Nas X",
+            False,
+            id="feat-in-title",
+        ),
+        pytest.param(
+            "Lean On", "Major Lazer ft. MO", "Lean On", "Major Lazer", False, id="ft-in-artist"
+        ),
+        pytest.param(
+            "Here Comes the Sun",
+            "The Beatles",
+            "Here Comes the Sun (Remastered 2009)",
+            "The Beatles",
+            False,
+            id="remastered-suffix",
+        ),
+        pytest.param("American Pie", None, "American Pie", "Don McLean", False, id="no-artist"),
+        pytest.param("Left Behind", "Slipknot", "Left Behind", "Slipknot", False, id="left-behind"),
+        pytest.param(
+            "Left Behind", "Slipknot", "Left Behind", "Lefty Behind", True, id="left-artist-differs"
+        ),
+        pytest.param(
+            "Hurt", "Johnny Cash", "Hurt", "Nine Inch Nails", True, id="cover-different-artist"
+        ),
+        pytest.param(
+            "Bohemian Rhapsody", "Queen", "Under Pressure", "Queen", True, id="different-song"
+        ),
+        pytest.param("Love", "Artist", "Glove", "Artist", True, id="love-vs-glove"),
+        pytest.param("Love", None, "Glove", None, True, id="love-vs-glove-no-artist"),
+        pytest.param("Hurt", "Johnny Cash", "Hurt", None, False, id="no-catalog-artist"),
+        pytest.param("Hurt", "Johnny Cash", "Hurt", "", False, id="empty-catalog-artist"),
+        pytest.param("!!!", None, "Anything", None, False, id="title-normalizes-empty"),
+    ],
+)
+def test_catalog_match_uncertain(
+    search_title, search_artist, catalog_title, catalog_artist, expected
+):
+    assert (
+        catalog_match_uncertain(search_title, search_artist, catalog_title, catalog_artist)
+        is expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("search_title", "search_artist", "catalog_title", "catalog_artist", "raw_title", "expected"),
+    [
+        pytest.param(
+            "Hallelujah",
+            None,
+            "Hallelujah",
+            "Leonard Cohen",
+            "Hallelujah (Acoustic Cover)",
+            True,
+            id="acoustic-cover",
+        ),
+        pytest.param(
+            "Levitating",
+            "Dua Lipa",
+            "Levitating",
+            "Dua Lipa",
+            "Dua Lipa - Levitating (The Blessed Madonna Remix)",
+            True,
+            id="remix",
+        ),
+        pytest.param(
+            "Levitating",
+            "Dua Lipa",
+            "Levitating",
+            "Dua Lipa",
+            "Dua Lipa - Levitating (Sped Up)",
+            True,
+            id="sped-up",
+        ),
+        pytest.param(
+            "Song (feat. Y)",
+            "Artist",
+            "Song (feat. Y)",
+            "Artist",
+            "Artist - Song (feat. Y) [Remix]",
+            True,
+            id="remix-after-feat",
+        ),
+        pytest.param(
+            "Live Forever",
+            "Oasis",
+            "Live Forever",
+            "Oasis",
+            "Oasis - Live Forever",
+            False,
+            id="marker-word-in-catalog-title",
+        ),
+        pytest.param(
+            "Wonderwall",
+            "Oasis",
+            "Wonderwall",
+            "Oasis",
+            "Oasis - Wonderwall (Official Video)",
+            False,
+            id="official-video",
+        ),
+        pytest.param(
+            "Wonderwall",
+            "Oasis",
+            "Wonderwall",
+            "Oasis",
+            "Oasis - Wonderwall (Official Audio)",
+            False,
+            id="official-audio",
+        ),
+        pytest.param(
+            "Wonderwall",
+            "Oasis",
+            "Wonderwall",
+            "Oasis",
+            "Oasis - Wonderwall (Lyrics)",
+            False,
+            id="lyrics",
+        ),
+        pytest.param(
+            "Here Comes the Sun",
+            "The Beatles",
+            "Here Comes the Sun",
+            "The Beatles",
+            "The Beatles - Here Comes the Sun (Remastered 2011)",
+            False,
+            id="remastered",
+        ),
+        pytest.param(
+            "Song", "Artist", "Song - Live", "Artist", "Artist - Song (Live)", False, id="live-both"
+        ),
+        pytest.param(
+            "Special Delivery",
+            "Artist",
+            "Special Delivery",
+            "Artist",
+            "Artist - Special Delivery",
+            False,
+            id="no-partial-word-marker",
+        ),
+        pytest.param(
+            "Hallelujah",
+            None,
+            "Hallelujah",
+            "Leonard Cohen",
+            None,
+            False,
+            id="raw-title-none-keeps-old-behaviour",
+        ),
+        pytest.param(
+            "Hurt", "Johnny Cash", "Hurt", "Nine Inch Nails", None, True, id="raw-none-artist-check"
+        ),
+    ],
+)
+def test_catalog_match_uncertain_version_markers(
+    search_title, search_artist, catalog_title, catalog_artist, raw_title, expected
+):
+    assert (
+        catalog_match_uncertain(
+            search_title, search_artist, catalog_title, catalog_artist, raw_title=raw_title
+        )
+        is expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "key"),
+    [
+        # A word that merely ends in "ft" is not a featured-artist marker.
+        ("Left Behind", "left behind"),
+        ("Drift Away", "drift away"),
+        ("Song ft. Someone", "song"),
+        ("Song (feat. Someone)", "song"),
+        ("Song [Ft Someone]", "song"),
+        ("Artist featuring Someone", "artist"),
+        ("  Caf\u00e9   DEL   Mar ", "cafe del mar"),
+    ],
+)
+def test_match_key_normalization(raw, key):
+    assert _match_key(raw) == key

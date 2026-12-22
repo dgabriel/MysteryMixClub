@@ -336,7 +336,8 @@ artist              TEXT NOT NULL
 album               TEXT
 album_art_url       TEXT
 platform_links      JSONB (assembled {platform: url} cross-service links, best-effort — §8)
-youtube_video_id    TEXT (cached exact YouTube video id, resolved via YouTube Data API — MYS-78; expires at 30 days, see ADR 0016)
+youtube_video_id    TEXT (cached exact YouTube video id, resolved via YouTube Data API — MYS-78; expires at 30 days, see ADR 0016. Or the exact video from a pasted YouTube link — ADR 0044)
+youtube_video_id_origin TEXT (nullable; 'pasted' when youtube_video_id is the exact video from a link the submitter pasted, user-supplied and exempt from the 30-day sweep; NULL means API-sourced or legacy — ADR 0044)
 youtube_lookup_attempted_at TIMESTAMP (nullable; when a YouTube resolve was last attempted, set on an ANSWERED hit or miss so a miss is never re-tried on every read — ADR 0015. Doubles as the retention clock for youtube_video_id — ADR 0016)
 spotify_track_uri   TEXT (cached spotify:track:... URI, resolved from ISRC at playlist-create time — MYS-83)
 note                TEXT (max 280 chars)
@@ -760,7 +761,22 @@ through a Deezer lookup:
 - **Spotify** URL — oEmbed for track title only (no artist) → Deezer search on
   title alone; the weakest path, expected.
 - **YouTube** URL — oEmbed's "Artist - Title (Official Video)"-style string,
-  cleaned → Deezer search.
+  cleaned → Deezer search. `watch?v=`, `youtu.be/`, `/shorts/`, `/live/` and
+  `/embed/` links are accepted (plus `youtube-nocookie.com/embed/`); a URL with
+  no video id (playlist, channel, `@handle`) is a 400 before oEmbed is called,
+  so a playlist title is never searched as a song. On a catalog hit the catalog
+  identity drives Spotify/Apple, but the **pasted video is the track's YouTube
+  video**: `search.list` is skipped and the response reports
+  `youtube_video_id_origin: "pasted"` (ADR 0044). The response also carries
+  display-only `pasted_video_title` (the video's oEmbed title) and
+  `catalog_match_uncertain`, true when the video and the catalog match clearly
+  disagree: title or artist don't contain one another after normalizing case,
+  accents, punctuation and "feat." segments, or the raw video title carries a
+  version word (cover, remix, live, acoustic, sped up, slowed, instrumental,
+  karaoke, nightcore, reverb, mashup, bootleg, demo) the catalog title lacks.
+  The UI uses it to say what the link matched as on Spotify/Apple. Neither is
+  persisted or sent on submit. `/embed/videoseries` (an embedded playlist) is
+  rejected like any other playlist URL.
 - **Bandcamp** URL — no oEmbed, no public API; OpenGraph `og:title` meta
   (`"Track Title, by Artist Name"`) parsed → Deezer search.
 
@@ -782,7 +798,9 @@ per-platform lookups ranked against the query rather than trusted blindly
 - **YouTube** — exact video link via the YouTube Data API when a resolver is
   configured (ranked, MYS-175), cached on `submissions.youtube_video_id`;
   falls back to a search deep link when unconfigured or unmatched.
-  YouTube Music serves the same resolved video id. Resolution happens at submit
+  YouTube Music serves the same resolved video id. A video id taken from a
+  pasted YouTube link is used as-is, never re-searched, and stored with
+  `youtube_video_id_origin = 'pasted'` (ADR 0044). Resolution happens at submit
   time, or in the playlist worker's `youtube` job for rows that missed it; it
   **never** happens on a read (ADR 0015). Every *answered* attempt stamps
   `youtube_lookup_attempted_at`, so an unmatched track stays unmatched rather
@@ -793,7 +811,9 @@ per-platform lookups ranked against the query rather than trusted blindly
   window. `app.jobs.expire_youtube_ids` clears the column and rewrites the
   exact `watch?v=` links in `platform_links` back to search deep links, which
   also resets the row to "never attempted" so a viewed mix re-resolves through
-  the ordinary backfill path.
+  the ordinary backfill path. Pasted ids (source-only `youtube:` keys and
+  `youtube_video_id_origin = 'pasted'` rows) are user-supplied, not API Data,
+  and are never expired.
 - **Spotify** — deep link only (keyless); `submissions.spotify_track_uri` is
   resolved separately, lazily, at playlist-create time (MYS-83).
   Playlist generation tells a clean **miss** (Spotify does not carry the ISRC)
